@@ -1,0 +1,97 @@
+{
+  "updatedAt": "2026-12-06T20:29:00Z",
+  "verifiedAgainst": [
+    "IMCCE SkyBoT X05 (15 arcmin, all epochs)",
+    "Harvard MPC MPChecker X05 (15 arcmin, V < 26.0)",
+    "Harvard MPC Distant.txt (9,541 bodies)",
+    "Harvard MPC ITF itf.txt.gz (8,986,031 obs, 2026-12-06 19:31 UTC)",
+    "Fink LSST Broker /api/v1/sources (ssObjectId = 0)",
+    "sso.fullnode.pro /dia-source/ (404 Unknown detection)"
+  ],
+  "objects": [
+    {
+      "id": "XMM-KBO-1",
+      "field": "Rubin_XMM-LSS",
+      "observatory": "X05",
+      "nNights": 11,
+      "spanDays": 25.90,
+      "distAU": 38.00,
+      "vRatio": 1.021,
+      "rmsArcsec": 0.196,
+      "magI": 22.54,
+      "magZ": 22.43,
+      "H_V_est": 7.6,
+      "diamKmRange": [115, 180],
+      "classGuess": "Plutino / Inner Classical KBO",
+      "status": "UNCATALOGED",
+      "diaSourceIds": [
+        "171172011916656744",
+        "171176412461924383",
+        "171180792655904782",
+        "171193991469989934",
+        "171198395185627253",
+        "171202791190036491",
+        "171207188982792206",
+        "171211595742969860",
+        "171268748062752785",
+        "171281944096538751",
+        "171286337157595150"
+      ],
+      "firstEpoch": { "mjd": 61350.201218, "ra": 35.117029, "dec": -5.540862 },
+      "lastEpoch": { "mjd": 61376.105219, "ra": 34.614025, "dec": -5.630894 }
+    },
+    {
+      "id": "XMM-KBO-2",
+      "field": "Rubin_XMM-LSS",
+      "observatory": "X05",
+      "nNights": 8,
+      "spanDays": 32.97,
+      "distAU": 35.20,
+      "vRatio": 1.141,
+      "rmsArcsec": 0.332,
+      "magI": 22.85,
+      "magZ": 22.67,
+      "H_V_est": 8.1,
+      "diamKmRange": [90, 145],
+      "classGuess": "Resonant KBO / Inner SDO",
+      "status": "UNCATALOGED",
+      "diaSourceIds": [
+        "171141216399261706",
+        "171172005700698186",
+        "171176412447768615",
+        "171193991503020040",
+        "171198401627029564",
+        "171202791220969617",
+        "171281944083955830",
+        "171286337190625309"
+      ],
+      "firstEpoch": { "mjd": 61343.135228, "ra": 35.832531, "dec": -4.098307 },
+      "lastEpoch": { "mjd": 61376.105219, "ra": 35.150353, "dec": -4.250228 }
+    },
+    {
+      "id": "XMM-KBO-4",
+      "field": "Rubin_XMM-LSS",
+      "observatory": "X05",
+      "nNights": 5,
+      "spanDays": 31.90,
+      "distAU": 42.20,
+      "vRatio": 0.950,
+      "rmsArcsec": 0.342,
+      "magI": 23.07,
+      "magZ": null,
+      "H_V_est": 7.6,
+      "diamKmRange": [115, 180],
+      "classGuess": "Classical KBO (Cubewano)",
+      "status": "UNCATALOGED",
+      "diaSourceIds": [
+        "171141237266448394",
+        "171185198316126273",
+        "171193991451639891",
+        "171198395163082771",
+        "171281944073994299"
+      ],
+      "firstEpoch": { "mjd": 61343.212729, "ra": 34.600970, "dec": -5.241509 },
+      "lastEpoch": { "mjd": 61375.111130, "ra": 34.022364, "dec": -5.373918 }
+    }
+  ]
+}

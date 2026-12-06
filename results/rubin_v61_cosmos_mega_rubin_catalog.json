@@ -1,0 +1,923 @@
+{
+  "prefix": "rubin_v61_cosmos_mega",
+  "survey": "Vera_Rubin_LSST_v6.1",
+  "observatoryCode": "X05",
+  "generatedAt": "2026-12-06T19:21:14.398Z",
+  "field": {
+    "ra": 150.12,
+    "dec": 2.21,
+    "radiusArcsec": 1800,
+    "rings": 2,
+    "conesQueried": 19,
+    "activeCones": 19
+  },
+  "stats": {
+    "totalRaw": 389387,
+    "dupSource": 92141,
+    "ssoSkip": 0,
+    "catalogedSkip": 101321,
+    "flagSkip": 11140,
+    "stationaryMultiNightSkip": 8436,
+    "lowSnrRelSkip": 136460,
+    "templateStaticSkip": 9693,
+    "kept": 23874,
+    "areaDeg2": 11.013,
+    "distinctNights": 46,
+    "pairsTested": 159541,
+    "runtimeSec": 309.4,
+    "cleanCandidatesCount": 4
+  },
+  "candidates": [
+    {
+      "nNights": 3,
+      "spanDays": 10.12,
+      "geoMotionArcsec": 611.99,
+      "distAU": 39.2,
+      "vAuYr": 1.074,
+      "vRatio": 1.07,
+      "rmsArcsec": 0.011,
+      "meanMag": 23.22,
+      "magStd": 0.18,
+      "raRef": 150.16405,
+      "decRef": 2.190183,
+      "mjdRef": 61050.170303,
+      "synthetic": false,
+      "epochs": [
+        {
+          "id": "313967766399877162",
+          "objId": "313967766131441696",
+          "ra": 150.1640496503,
+          "dec": 2.1901829212,
+          "mjd": 61050.1703031994,
+          "night": 61049,
+          "band": "r",
+          "snr": 9.4,
+          "rel": 0.967,
+          "mag": 23.03,
+          "tplSnr": 7.2,
+          "isSSO": false,
+          "synthetic": false
+        },
+        {
+          "id": "314007379013271608",
+          "objId": "314007379013271608",
+          "ra": 150.0178383372,
+          "dec": 2.2320946105,
+          "mjd": 61059.292719077,
+          "night": 61058,
+          "band": "g",
+          "snr": 12,
+          "rel": 0.914,
+          "mag": 23.47,
+          "tplSnr": 0.8,
+          "isSSO": false,
+          "synthetic": false
+        },
+        {
+          "id": "314011776119210069",
+          "objId": "314011775850774617",
+          "ra": 150.0006323238,
+          "dec": 2.237445072,
+          "mjd": 61060.2931150225,
+          "night": 61059,
+          "band": "r",
+          "snr": 15.1,
+          "rel": 0.964,
+          "mag": 23.16,
+          "tplSnr": 3.5,
+          "isSSO": false,
+          "synthetic": false
+        }
+      ],
+      "skybot": {
+        "status": "CONFIRMED_KNOWN_KBO",
+        "match": {
+          "num": "-",
+          "name": "2025 YC23",
+          "raDeg": 150.16402916666667,
+          "decDeg": 2.1901155555555554,
+          "objClass": "KBO>SDO",
+          "vMag": 23.1,
+          "sepArcsec": 0.25,
+          "helioDistAU": 39.75207848455
+        },
+        "matchedEpochs": 3,
+        "epochMatches": [
+          {
+            "num": "-",
+            "name": "2025 YC23",
+            "raDeg": 150.16402916666667,
+            "decDeg": 2.1901155555555554,
+            "objClass": "KBO>SDO",
+            "vMag": 23.1,
+            "sepArcsec": 0.25,
+            "helioDistAU": 39.75207848455
+          },
+          {
+            "num": "-",
+            "name": "2025 YC23",
+            "raDeg": 150.01784791666668,
+            "decDeg": 2.2320655555555557,
+            "objClass": "KBO>SDO",
+            "vMag": 23.1,
+            "sepArcsec": 0.11,
+            "helioDistAU": 39.75473528498
+          },
+          {
+            "num": "-",
+            "name": "2025 YC23",
+            "raDeg": 150.00064166666667,
+            "decDeg": 2.237423888888889,
+            "objClass": "KBO>SDO",
+            "vMag": 23,
+            "sepArcsec": 0.08,
+            "helioDistAU": 39.7550265979
+          }
+        ]
+      }
+    },
+    {
+      "nNights": 3,
+      "spanDays": 8.1,
+      "geoMotionArcsec": 429.62,
+      "distAU": 39.2,
+      "vAuYr": 1.12,
+      "vRatio": 1.12,
+      "rmsArcsec": 0.012,
+      "meanMag": 22.89,
+      "magStd": 0.06,
+      "raRef": 149.086984,
+      "decRef": 1.85731,
+      "mjdRef": 61041.223947,
+      "synthetic": false,
+      "epochs": [
+        {
+          "id": "313928194593390654",
+          "objId": "313928194593390654",
+          "ra": 149.0869842178,
+          "dec": 1.8573103414,
+          "mjd": 61041.223947271,
+          "night": 61040,
+          "band": "i",
+          "snr": 6.6,
+          "rel": 0.919,
+          "mag": 22.97,
+          "tplSnr": 6.3,
+          "isSSO": false,
+          "synthetic": false
+        },
+        {
+          "id": "313932595710132237",
+          "objId": "313932595710132237",
+          "ra": 149.0734717835,
+          "dec": 1.8570197604,
+          "mjd": 61042.2122050873,
+          "night": 61041,
+          "band": "i",
+          "snr": 7.7,
+          "rel": 0.87,
+          "mag": 22.86,
+          "tplSnr": 2.4,
+          "isSSO": false,
+          "synthetic": false
+        },
+        {
+          "id": "313963406439743534",
+          "objId": "313963406171308082",
+          "ra": 148.9676050162,
+          "dec": 1.8596388901,
+          "mjd": 61049.3203320466,
+          "night": 61048,
+          "band": "i",
+          "snr": 7,
+          "rel": 0.895,
+          "mag": 22.83,
+          "tplSnr": 6.1,
+          "isSSO": false,
+          "synthetic": false
+        }
+      ],
+      "skybot": {
+        "status": "CONFIRMED_KNOWN_KBO",
+        "match": {
+          "num": "-",
+          "name": "2026 AB27",
+          "raDeg": 149.08690541666667,
+          "decDeg": 1.8573169444444446,
+          "objClass": "KBO>Resonant>5:3",
+          "vMag": 23.5,
+          "sepArcsec": 0.28,
+          "helioDistAU": 40.43824808888
+        },
+        "matchedEpochs": 3,
+        "epochMatches": [
+          {
+            "num": "-",
+            "name": "2026 AB27",
+            "raDeg": 149.08690541666667,
+            "decDeg": 1.8573169444444446,
+            "objClass": "KBO>Resonant>5:3",
+            "vMag": 23.5,
+            "sepArcsec": 0.28,
+            "helioDistAU": 40.43824808888
+          },
+          {
+            "num": "-",
+            "name": "2026 AB27",
+            "raDeg": 149.0733725,
+            "decDeg": 1.8570336111111112,
+            "objClass": "KBO>Resonant>5:3",
+            "vMag": 23.5,
+            "sepArcsec": 0.36,
+            "helioDistAU": 40.43790506541
+          },
+          {
+            "num": "-",
+            "name": "2026 AB27",
+            "raDeg": 148.9676225,
+            "decDeg": 1.859596388888889,
+            "objClass": "KBO>Resonant>5:3",
+            "vMag": 23.5,
+            "sepArcsec": 0.17,
+            "helioDistAU": 40.43543779591
+          }
+        ]
+      }
+    },
+    {
+      "nNights": 3,
+      "spanDays": 24.97,
+      "geoMotionArcsec": 1161.27,
+      "distAU": 60.3,
+      "vAuYr": 0.543,
+      "vRatio": 0.67,
+      "rmsArcsec": 0.041,
+      "meanMag": 23.45,
+      "magStd": 0.25,
+      "raRef": 150.211269,
+      "decRef": 0.677134,
+      "mjdRef": 61032.328003,
+      "synthetic": false,
+      "epochs": [
+        {
+          "id": "313888627098124350",
+          "objId": "313888627098124350",
+          "ra": 150.2112687114,
+          "dec": 0.6771342309,
+          "mjd": 61032.3280028523,
+          "night": 61031,
+          "band": "g",
+          "snr": 9.1,
+          "rel": 0.825,
+          "mag": 23.8,
+          "tplSnr": 0.4,
+          "isSSO": false,
+          "synthetic": false
+        },
+        {
+          "id": "313980948826816523",
+          "objId": "313980948826816523",
+          "ra": 149.9528954106,
+          "dec": 0.7198418954,
+          "mjd": 61053.2527478499,
+          "night": 61052,
+          "band": "i",
+          "snr": 5.5,
+          "rel": 0.723,
+          "mag": 23.35,
+          "tplSnr": 8.1,
+          "isSSO": false,
+          "synthetic": false
+        },
+        {
+          "id": "313998569048113197",
+          "objId": "313998568915468292",
+          "ra": 149.8936560759,
+          "dec": 0.7336311018,
+          "mjd": 61057.2999404099,
+          "night": 61056,
+          "band": "u",
+          "snr": 7.8,
+          "rel": 0.955,
+          "mag": 23.2,
+          "tplSnr": 0.7,
+          "isSSO": false,
+          "synthetic": false
+        }
+      ],
+      "skybot": {
+        "status": "MBA_CROSS_LINK",
+        "match": {
+          "num": "716436",
+          "name": "2016 CP137",
+          "raDeg": 149.89374124999998,
+          "decDeg": 0.7325102777777778,
+          "objClass": "Hungaria",
+          "vMag": 21.7,
+          "sepArcsec": 4.05,
+          "helioDistAU": 1.92497317972
+        },
+        "matchedEpochs": 1,
+        "epochMatches": [
+          null,
+          null,
+          {
+            "num": "716436",
+            "name": "2016 CP137",
+            "raDeg": 149.89374124999998,
+            "decDeg": 0.7325102777777778,
+            "objClass": "Hungaria",
+            "vMag": 21.7,
+            "sepArcsec": 4.05,
+            "helioDistAU": 1.92497317972
+          }
+        ]
+      }
+    },
+    {
+      "nNights": 3,
+      "spanDays": 29.99,
+      "geoMotionArcsec": 1335.76,
+      "distAU": 60.3,
+      "vAuYr": 0.703,
+      "vRatio": 0.87,
+      "rmsArcsec": 0.062,
+      "meanMag": 22.39,
+      "magStd": 0.19,
+      "raRef": 151.684243,
+      "decRef": 2.449347,
+      "mjdRef": 61028.318805,
+      "synthetic": false,
+      "epochs": [
+        {
+          "id": "313871013311938722",
+          "objId": "313871013177721029",
+          "ra": 151.6842426785,
+          "dec": 2.4493465901,
+          "mjd": 61028.3188049847,
+          "night": 61027,
+          "band": "r",
+          "snr": 33.3,
+          "rel": 0.987,
+          "mag": 22.24,
+          "tplSnr": 0.7,
+          "isSSO": false,
+          "synthetic": false
+        },
+        {
+          "id": "313976545747664911",
+          "objId": "313976545747664911",
+          "ra": 151.4126649031,
+          "dec": 2.525112059,
+          "mjd": 61052.3317599876,
+          "night": 61051,
+          "band": "y",
+          "snr": 5.7,
+          "rel": 0.934,
+          "mag": 22.26,
+          "tplSnr": 6.9,
+          "isSSO": false,
+          "synthetic": false
+        },
+        {
+          "id": "314003015505805769",
+          "objId": "314003015505805769",
+          "ra": 151.3277172086,
+          "dec": 2.5532978459,
+          "mjd": 61058.3088327458,
+          "night": 61057,
+          "band": "z",
+          "snr": 8.1,
+          "rel": 0.928,
+          "mag": 22.66,
+          "tplSnr": 7.9,
+          "isSSO": false,
+          "synthetic": false
+        }
+      ],
+      "skybot": {
+        "status": "MBA_CROSS_LINK",
+        "match": {
+          "num": "782556",
+          "name": "2014 EW216",
+          "raDeg": 151.68397541666667,
+          "decDeg": 2.448776388888889,
+          "objClass": "MB>Middle",
+          "vMag": 22.7,
+          "sepArcsec": 2.27,
+          "helioDistAU": 2.89928114661
+        },
+        "matchedEpochs": 1,
+        "epochMatches": [
+          {
+            "num": "782556",
+            "name": "2014 EW216",
+            "raDeg": 151.68397541666667,
+            "decDeg": 2.448776388888889,
+            "objClass": "MB>Middle",
+            "vMag": 22.7,
+            "sepArcsec": 2.27,
+            "helioDistAU": 2.89928114661
+          },
+          null,
+          null
+        ]
+      }
+    },
+    {
+      "nNights": 3,
+      "spanDays": 24.91,
+      "geoMotionArcsec": 2292.95,
+      "distAU": 34,
+      "vAuYr": 1.328,
+      "vRatio": 1.23,
+      "rmsArcsec": 0.064,
+      "meanMag": 20.62,
+      "magStd": 0.19,
+      "raRef": 150.121437,
+      "decRef": 3.690823,
+      "mjdRef": 61028.345535,
+      "synthetic": false,
+      "epochs": [
+        {
+          "id": "313871018604626086",
+          "objId": "313871018604626086",
+          "ra": 150.1214366572,
+          "dec": 3.6908229586,
+          "mjd": 61028.3455351324,
+          "night": 61027,
+          "band": "r",
+          "snr": 124.7,
+          "rel": 1,
+          "mag": 20.37,
+          "tplSnr": 1.5,
+          "isSSO": false,
+          "synthetic": false
+        },
+        {
+          "id": "313972182794371581",
+          "objId": "313972182525936163",
+          "ra": 149.5545332947,
+          "dec": 3.7939514059,
+          "mjd": 61051.1887480246,
+          "night": 61050,
+          "band": "g",
+          "snr": 84.6,
+          "rel": 0.998,
+          "mag": 20.82,
+          "tplSnr": 1.8,
+          "isSSO": false,
+          "synthetic": false
+        },
+        {
+          "id": "313980948866662932",
+          "objId": "313980948866662932",
+          "ra": 149.4940212698,
+          "dec": 3.8079255514,
+          "mjd": 61053.2527478499,
+          "night": 61052,
+          "band": "i",
+          "snr": 57.7,
+          "rel": 1,
+          "mag": 20.67,
+          "tplSnr": 0.7,
+          "isSSO": false,
+          "synthetic": false
+        }
+      ],
+      "skybot": {
+        "status": "MBA_CROSS_LINK",
+        "match": {
+          "num": "287450",
+          "name": "2002 XW95",
+          "raDeg": 150.1213075,
+          "decDeg": 3.6900697222222223,
+          "objClass": "MB>Middle",
+          "vMag": 21,
+          "sepArcsec": 2.75,
+          "helioDistAU": 2.45606914608
+        },
+        "matchedEpochs": 3,
+        "epochMatches": [
+          {
+            "num": "287450",
+            "name": "2002 XW95",
+            "raDeg": 150.1213075,
+            "decDeg": 3.6900697222222223,
+            "objClass": "MB>Middle",
+            "vMag": 21,
+            "sepArcsec": 2.75,
+            "helioDistAU": 2.45606914608
+          },
+          {
+            "num": "466934",
+            "name": "2016 AR52",
+            "raDeg": 149.55375500000002,
+            "decDeg": 3.7932591666666666,
+            "objClass": "MB>Outer",
+            "vMag": 20.5,
+            "sepArcsec": 3.75,
+            "helioDistAU": 2.77092963643
+          },
+          {
+            "num": "424716",
+            "name": "2008 SP140",
+            "raDeg": 149.49370041666666,
+            "decDeg": 3.807345833333333,
+            "objClass": "MB>Outer",
+            "vMag": 21.2,
+            "sepArcsec": 2.38,
+            "helioDistAU": 3.18413169147
+          }
+        ]
+      }
+    },
+    {
+      "nNights": 3,
+      "spanDays": 25.85,
+      "geoMotionArcsec": 1500.55,
+      "distAU": 45,
+      "vAuYr": 0.782,
+      "vRatio": 0.84,
+      "rmsArcsec": 0.068,
+      "meanMag": 23.04,
+      "magStd": 0.3,
+      "raRef": 150.108062,
+      "decRef": 2.513387,
+      "mjdRef": 61024.322325,
+      "synthetic": false,
+      "epochs": [
+        {
+          "id": "313853533555785872",
+          "objId": "313853533555785872",
+          "ra": 150.1080616674,
+          "dec": 2.5133866569,
+          "mjd": 61024.3223253094,
+          "night": 61023,
+          "band": "i",
+          "snr": 5.8,
+          "rel": 0.794,
+          "mag": 23.39,
+          "tplSnr": 8,
+          "isSSO": false,
+          "synthetic": false
+        },
+        {
+          "id": "313932595824427075",
+          "objId": "313932595712229499",
+          "ra": 149.8420251394,
+          "dec": 2.5369933358,
+          "mjd": 61042.212702568,
+          "night": 61041,
+          "band": "i",
+          "snr": 6.3,
+          "rel": 0.953,
+          "mag": 23.08,
+          "tplSnr": 1.5,
+          "isSSO": false,
+          "synthetic": false
+        },
+        {
+          "id": "313967767312662642",
+          "objId": "313967767312662642",
+          "ra": 149.6937403193,
+          "dec": 2.5625077772,
+          "mjd": 61050.1746890429,
+          "night": 61049,
+          "band": "z",
+          "snr": 6.6,
+          "rel": 0.978,
+          "mag": 22.65,
+          "tplSnr": 7.2,
+          "isSSO": false,
+          "synthetic": false
+        }
+      ],
+      "skybot": {
+        "status": "MBA_CROSS_LINK",
+        "match": {
+          "num": "-",
+          "name": "2008 SN175",
+          "raDeg": 149.84064291666664,
+          "decDeg": 2.5363949999999997,
+          "objClass": "MB>Inner",
+          "vMag": 23.6,
+          "sepArcsec": 5.42,
+          "helioDistAU": 2.46522650341
+        },
+        "matchedEpochs": 2,
+        "epochMatches": [
+          null,
+          {
+            "num": "-",
+            "name": "2008 SN175",
+            "raDeg": 149.84064291666664,
+            "decDeg": 2.5363949999999997,
+            "objClass": "MB>Inner",
+            "vMag": 23.6,
+            "sepArcsec": 5.42,
+            "helioDistAU": 2.46522650341
+          },
+          {
+            "num": "-",
+            "name": "2026 AW23",
+            "raDeg": 149.69261791666668,
+            "decDeg": 2.561596944444444,
+            "objClass": "MB>Middle",
+            "vMag": 22.9,
+            "sepArcsec": 5.2,
+            "helioDistAU": 2.23654212064
+          }
+        ]
+      }
+    },
+    {
+      "nNights": 3,
+      "spanDays": 5.01,
+      "geoMotionArcsec": 163.77,
+      "distAU": 40.4,
+      "vAuYr": 1.036,
+      "vRatio": 1.05,
+      "rmsArcsec": 0.101,
+      "meanMag": 23.22,
+      "magStd": 0.06,
+      "raRef": 149.26836,
+      "decRef": 1.887022,
+      "mjdRef": 61024.321328,
+      "synthetic": false,
+      "epochs": [
+        {
+          "id": "313853533277913098",
+          "objId": "313853533010526221",
+          "ra": 149.26835981,
+          "dec": 1.8870223832,
+          "mjd": 61024.3213282482,
+          "night": 61023,
+          "band": "i",
+          "snr": 6.6,
+          "rel": 0.715,
+          "mag": 23.25,
+          "tplSnr": 5.1,
+          "isSSO": false,
+          "synthetic": false
+        },
+        {
+          "id": "313862203453734929",
+          "objId": "313862203186872408",
+          "ra": 149.2530746051,
+          "dec": 1.8813990432,
+          "mjd": 61026.2146656408,
+          "night": 61025,
+          "band": "i",
+          "snr": 7.2,
+          "rel": 0.948,
+          "mag": 23.14,
+          "tplSnr": 2.8,
+          "isSSO": false,
+          "synthetic": false
+        },
+        {
+          "id": "313875417053266014",
+          "objId": "313875416807899179",
+          "ra": 149.224969579,
+          "dec": 1.8732809841,
+          "mjd": 61029.3334737889,
+          "night": 61028,
+          "band": "i",
+          "snr": 6.6,
+          "rel": 0.878,
+          "mag": 23.28,
+          "tplSnr": 1.2,
+          "isSSO": false,
+          "synthetic": false
+        }
+      ],
+      "skybot": {
+        "status": "CONFIRMED_KNOWN_KBO",
+        "match": {
+          "num": "-",
+          "name": "2026 AB27",
+          "raDeg": 149.26818708333334,
+          "decDeg": 1.887056388888889,
+          "objClass": "KBO>Resonant>5:3",
+          "vMag": 23.6,
+          "sepArcsec": 0.63,
+          "helioDistAU": 40.44411464523
+        },
+        "matchedEpochs": 3,
+        "epochMatches": [
+          {
+            "num": "-",
+            "name": "2026 AB27",
+            "raDeg": 149.26818708333334,
+            "decDeg": 1.887056388888889,
+            "objClass": "KBO>Resonant>5:3",
+            "vMag": 23.6,
+            "sepArcsec": 0.63,
+            "helioDistAU": 40.44411464523
+          },
+          {
+            "num": "-",
+            "name": "2026 AB27",
+            "raDeg": 149.25292291666668,
+            "decDeg": 1.8813641666666667,
+            "objClass": "KBO>Resonant>5:3",
+            "vMag": 23.6,
+            "sepArcsec": 0.56,
+            "helioDistAU": 40.44345753888
+          },
+          {
+            "num": "-",
+            "name": "2026 AB27",
+            "raDeg": 149.2248875,
+            "decDeg": 1.8732866666666668,
+            "objClass": "KBO>Resonant>5:3",
+            "vMag": 23.6,
+            "sepArcsec": 0.3,
+            "helioDistAU": 40.44237510286
+          }
+        ]
+      }
+    },
+    {
+      "nNights": 3,
+      "spanDays": 15.01,
+      "geoMotionArcsec": 1122.45,
+      "distAU": 32.3,
+      "vAuYr": 1.191,
+      "vRatio": 1.08,
+      "rmsArcsec": 0.101,
+      "meanMag": 22.8,
+      "magStd": 0.13,
+      "raRef": 151.201318,
+      "decRef": 1.271229,
+      "mjdRef": 61026.214163,
+      "synthetic": false,
+      "epochs": [
+        {
+          "id": "313862203390820425",
+          "objId": "313862203256602650",
+          "ra": 151.2013182029,
+          "dec": 1.2712288237,
+          "mjd": 61026.2141629315,
+          "night": 61025,
+          "band": "i",
+          "snr": 8.4,
+          "rel": 0.987,
+          "mag": 22.67,
+          "tplSnr": 5.2,
+          "isSSO": false,
+          "synthetic": false
+        },
+        {
+          "id": "313871013167235154",
+          "objId": "313871013167235154",
+          "ra": 151.1658537847,
+          "dec": 1.2816351507,
+          "mjd": 61028.3183077889,
+          "night": 61027,
+          "band": "r",
+          "snr": 17.8,
+          "rel": 0.959,
+          "mag": 22.98,
+          "tplSnr": 0.6,
+          "isSSO": false,
+          "synthetic": false
+        },
+        {
+          "id": "313928194608070734",
+          "objId": "313928194474901589",
+          "ra": 150.9042560326,
+          "dec": 1.3661715256,
+          "mjd": 61041.223947271,
+          "night": 61040,
+          "band": "i",
+          "snr": 8.2,
+          "rel": 0.996,
+          "mag": 22.74,
+          "tplSnr": 2.8,
+          "isSSO": false,
+          "synthetic": false
+        }
+      ],
+      "skybot": {
+        "status": "TRUE_UNKNOWN_CANDIDATE",
+        "match": null,
+        "matchedEpochs": 0,
+        "epochMatches": [
+          null,
+          null,
+          null
+        ]
+      }
+    },
+    {
+      "nNights": 3,
+      "spanDays": 34.96,
+      "geoMotionArcsec": 3024.04,
+      "distAU": 45,
+      "vAuYr": 1.01,
+      "vRatio": 1.08,
+      "rmsArcsec": 0.107,
+      "meanMag": 22.2,
+      "magStd": 0.33,
+      "raRef": 150.288991,
+      "decRef": 1.262235,
+      "mjdRef": 61053.253143,
+      "synthetic": false,
+      "epochs": [
+        {
+          "id": "313980948987248643",
+          "objId": "313980948718813187",
+          "ra": 150.2889907657,
+          "dec": 1.2622347075,
+          "mjd": 61053.2531429641,
+          "night": 61052,
+          "band": "i",
+          "snr": 10.7,
+          "rel": 0.993,
+          "mag": 22.66,
+          "tplSnr": 0.5,
+          "isSSO": false,
+          "synthetic": false
+        },
+        {
+          "id": "314007379142246462",
+          "objId": "314007379008028730",
+          "ra": 150.1654577683,
+          "dec": 1.3036889962,
+          "mjd": 61059.2931195579,
+          "night": 61058,
+          "band": "g",
+          "snr": 40,
+          "rel": 0.948,
+          "mag": 22.01,
+          "tplSnr": 0.6,
+          "isSSO": false,
+          "synthetic": false
+        },
+        {
+          "id": "170019717216993362",
+          "objId": "170019717078581324",
+          "ra": 149.5041857864,
+          "dec": 1.5623601077,
+          "mjd": 61088.2178594758,
+          "night": 61087,
+          "band": "z",
+          "snr": 16.5,
+          "rel": 1,
+          "mag": 21.93,
+          "tplSnr": 1.1,
+          "isSSO": false,
+          "synthetic": false
+        }
+      ],
+      "skybot": {
+        "status": "MBA_CROSS_LINK",
+        "match": {
+          "num": "-",
+          "name": "2026 AZ21",
+          "raDeg": 150.28857666666667,
+          "decDeg": 1.2615108333333334,
+          "objClass": "MB>Middle",
+          "vMag": 23.3,
+          "sepArcsec": 3,
+          "helioDistAU": 2.5489114236
+        },
+        "matchedEpochs": 3,
+        "epochMatches": [
+          {
+            "num": "-",
+            "name": "2026 AZ21",
+            "raDeg": 150.28857666666667,
+            "decDeg": 1.2615108333333334,
+            "objClass": "MB>Middle",
+            "vMag": 23.3,
+            "sepArcsec": 3,
+            "helioDistAU": 2.5489114236
+          },
+          {
+            "num": "888089",
+            "name": "2008 ED2",
+            "raDeg": 150.1655,
+            "decDeg": 1.3028180555555555,
+            "objClass": "MB>Middle",
+            "vMag": 21.7,
+            "sepArcsec": 3.14,
+            "helioDistAU": 2.31029864607
+          },
+          {
+            "num": "452354",
+            "name": "2001 UR54",
+            "raDeg": 149.5041791666667,
+            "decDeg": 1.5618794444444446,
+            "objClass": "MB>Middle",
+            "vMag": 22.6,
+            "sepArcsec": 1.73,
+            "helioDistAU": 3.53589983202
+          }
+        ]
+      }
+    }
+  ]
+}

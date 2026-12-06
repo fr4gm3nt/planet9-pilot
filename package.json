@@ -1,0 +1,47 @@
+{
+  "name": "planet9-pilot",
+  "version": "0.1.0",
+  "description": "Zero-dependency Node.js outer Solar System & Planet Nine discovery pipeline across Pan-STARRS1, DECam 4m (RICE_1 .fits.fz streaming), and Vera C. Rubin 8.4m LSST (Fink HelioLinC-3D).",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/fr4gm3nt/planet9-pilot.git"
+  },
+  "homepage": "https://github.com/fr4gm3nt/planet9-pilot#readme",
+  "bugs": {
+    "url": "https://github.com/fr4gm3nt/planet9-pilot/issues"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "fetch:gaia": "node probe_schema.mjs",
+    "sim:gaia": "node feasibility_sim.mjs",
+    "fetch:ps1": "node fetch_option_b.mjs",
+    "run:sedna": "node option_b_shift_and_stack.mjs",
+    "scan:blind": "node blind_scanner_v1.mjs",
+    "fetch:wild": "node wild_scan_fetch.mjs",
+    "scan:wild": "node wild_scan_run.mjs",
+    "scan:mosaic": "node mosaic_scan.mjs",
+    "scan:decam-v5": "node decam_v5_archive.mjs",
+    "scan:rubin": "node rubin_nox_linker.mjs",
+    "followup": "node followup_stamps.mjs",
+    "ledger": "node survey_ledger.mjs"
+  },
+  "keywords": [
+    "astronomy",
+    "planet-nine",
+    "gaia-dr4",
+    "pan-starrs",
+    "decam",
+    "vera-rubin",
+    "lsst",
+    "heliolinc",
+    "kuiper-belt",
+    "shift-and-stack",
+    "trans-neptunian-objects",
+    "astrophysics",
+    "fits"
+  ]
+}

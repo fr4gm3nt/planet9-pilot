@@ -1,0 +1,1094 @@
+// Wild Blind Multi-Range Sky Scanner (v2 — Outer Solar System Default, D >= 30 AU)
+// Runs PSF-matched 3D parallax orbit shift-and-stack on real Pan-STARRS1 r/i warps
+// masked with real Gaia DR4 stars (adaptive bright-star halos + 45-deg diffraction-spike masks):
+//   Scan A (optional, --include-asteroids): Fast movers — Main Belt Asteroids / Trojans / NEAs
+//   Scan B (2-day pair, >=2 nights): Kuiper Belt Objects (30-120 AU)
+//   Scan C (multi-night, >=2-3 nights): Extreme TNOs / Dwarf Planets / Planet Nine (130-750 AU)
+// Pass --self-test to inject synthetic 48 AU KBO + 480 AU Planet Nine on real open-sky pixels.
+
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+function parseArgs() {
+  const args = { flags: new Set() };
+  for (const a of process.argv.slice(2)) {
+    if (a === "--include-asteroids") args.flags.add("includeAsteroids");
+    else if (a === "--self-test") args.flags.add("selfTest");
+    else {
+      const m = a.match(/^--([^=]+)=(.*)$/);
+      if (m) args[m[1]] = m[2];
+    }
+  }
+  return args;
+}
+const CLI = parseArgs();
+const DATA_DIR = CLI.dir ? path.resolve(CLI.dir) : path.join(__dirname, "data_wild");
+const OUT_DIR = CLI.out ? path.resolve(CLI.out) : (process.env.PLANET9_OUT_DIR || path.join(__dirname, "results"));
+const OUT_FILE = CLI.outfile || null;
+const INCLUDE_ASTEROIDS = CLI.flags.has("includeAsteroids");
+const SELF_TEST = CLI.flags.has("selfTest");
+if (!fs.existsSync(OUT_DIR)) fs.mkdirSync(OUT_DIR, { recursive: true });
+
+const DEG = Math.PI / 180;
+const RAD_TO_ARCSEC = 206264.80624709636;
+const AU_PER_YR_SQ_GM = 4 * Math.PI * Math.PI;
+const DAYS_PER_YR = 365.25;
+
+// ======================== FITS & WCS ========================
+function readFITS(filePath) {
+  const buf = fs.readFileSync(filePath);
+  const header = {};
+  let offset = 0, foundEnd = false;
+  while (offset < buf.length && !foundEnd) {
+    for (let i = 0; i < 36; i++) {
+      const card = buf.toString("ascii", offset + i * 80, offset + (i + 1) * 80);
+      const key = card.slice(0, 8).trim();
+      if (key === "END") { foundEnd = true; break; }
+      if (card[8] === "=" && card[9] === " ") {
+        let valStr = card.slice(10).split("/")[0].trim();
+        if (valStr.startsWith("'")) header[key] = valStr.replace(/^'|'$/g, "").trim();
+        else if (valStr === "T" || valStr === "F") header[key] = valStr === "T";
+        else { const n = Number(valStr); header[key] = Number.isNaN(n) ? valStr : n; }
+      }
+    }
+    offset += 2880;
+  }
+  const nx = header.NAXIS1, ny = header.NAXIS2 || 1;
+  const data = new Float32Array(nx * ny);
+  if (header.BITPIX === -32) {
+    for (let i = 0; i < nx * ny; i++) data[i] = buf.readFloatBE(offset + i * 4);
+  }
+  return { header, nx, ny, data };
+}
+
+function wcsSkyToPixel(header, raDeg, decDeg) {
+  const ra0 = header.CRVAL1 * DEG, dec0 = header.CRVAL2 * DEG;
+  const ra = raDeg * DEG, dec = decDeg * DEG;
+  const dRa = ra - ra0;
+  const denom = Math.sin(dec0) * Math.sin(dec) + Math.cos(dec0) * Math.cos(dec) * Math.cos(dRa);
+  const xi = ((Math.cos(dec) * Math.sin(dRa)) / denom) / DEG;
+  const eta = ((Math.cos(dec0) * Math.sin(dec) - Math.sin(dec0) * Math.cos(dec) * Math.cos(dRa)) / denom) / DEG;
+  const cdelt1 = header.CDELT1 || 6.9444446e-5;
+  const cdelt2 = header.CDELT2 || 6.9444446e-5;
+  const pc11 = header.PC001001 ?? -1;
+  const pc22 = header.PC002002 ?? 1;
+  return {
+    x: (header.CRPIX1 - 1) + xi / (pc11 * cdelt1),
+    y: (header.CRPIX2 - 1) + eta / (pc22 * cdelt2),
+  };
+}
+
+function wcsPixelToSky(header, x, y) {
+  const cdelt1 = header.CDELT1 || 6.9444446e-5;
+  const cdelt2 = header.CDELT2 || 6.9444446e-5;
+  const pc11 = header.PC001001 ?? -1;
+  const pc22 = header.PC002002 ?? 1;
+  const xi = (x - (header.CRPIX1 - 1)) * pc11 * cdelt1 * DEG;
+  const eta = (y - (header.CRPIX2 - 1)) * pc22 * cdelt2 * DEG;
+  const ra0 = header.CRVAL1 * DEG, dec0 = header.CRVAL2 * DEG;
+  const denom = Math.cos(dec0) - eta * Math.sin(dec0);
+  let ra = ((ra0 + Math.atan2(xi, denom)) / DEG % 360 + 360) % 360;
+  const dec = Math.atan2(Math.sin(dec0) + eta * Math.cos(dec0), Math.hypot(xi, denom)) / DEG;
+  return { ra, dec };
+}
+
+// Fast sampled robust MAD stats (samples every stride-th pixel for 960x960 speed!)
+function robustStatsFast(arr, stride = 7) {
+  const vals = [];
+  let validCnt = 0;
+  for (let i = 0; i < arr.length; i += stride) {
+    const v = arr[i];
+    if (Number.isFinite(v)) { vals.push(v); validCnt++; }
+  }
+  const totalSampled = Math.ceil(arr.length / stride);
+  if (vals.length < 20) return { median: 0, sigma: 1, validFrac: validCnt / totalSampled };
+  vals.sort((a, b) => a - b);
+  const med = vals[Math.floor(vals.length / 2)];
+  const dev = vals.map((v) => Math.abs(v - med)).sort((a, b) => a - b);
+  return { median: med, sigma: Math.max(1e-9, 1.4826 * dev[Math.floor(dev.length / 2)]), validFrac: validCnt / totalSampled };
+}
+
+function sampleBilinear(img, nx, ny, x, y) {
+  const x0 = Math.floor(x), y0 = Math.floor(y);
+  if (x0 < 0 || y0 < 0 || x0 + 1 >= nx || y0 + 1 >= ny) return NaN;
+  const fx = x - x0, fy = y - y0;
+  const a = img[y0 * nx + x0], b = img[y0 * nx + x0 + 1];
+  const c = img[(y0 + 1) * nx + x0], d = img[(y0 + 1) * nx + x0 + 1];
+  if (!Number.isFinite(a) || !Number.isFinite(b) || !Number.isFinite(c) || !Number.isFinite(d)) return NaN;
+  return (1 - fy) * ((1 - fx) * a + fx * b) + fy * ((1 - fx) * c + fx * d);
+}
+
+// ======================== 3D EARTH EPHEMERIS ========================
+function earthHeliocentricEQ(mjd) {
+  const d = (mjd + 2400000.5) - 2451545.0;
+  const g = (357.5291092 + 0.98560028 * d) * DEG;
+  const q = (280.459 + 0.98564736 * d) * DEG;
+  const Lsun = q + (1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * DEG;
+  const R = 1.00014 - 0.01671 * Math.cos(g) - 0.00014 * Math.cos(2 * g);
+  const eps = (23.43929 - 3.56e-7 * d) * DEG;
+  return [-R * Math.cos(Lsun), -R * Math.cos(eps) * Math.sin(Lsun), -R * Math.sin(eps) * Math.sin(Lsun)];
+}
+
+function skyBasis(raDeg, decDeg) {
+  const a = raDeg * DEG, d = decDeg * DEG;
+  return {
+    u: [Math.cos(d) * Math.cos(a), Math.cos(d) * Math.sin(a), Math.sin(d)],
+    eEast: [-Math.sin(a), Math.cos(a), 0],
+    eNorth: [-Math.sin(d) * Math.cos(a), -Math.sin(d) * Math.sin(a), Math.cos(d)],
+  };
+}
+
+function predictSkyPosition(ra0, dec0, mjd0, D0, vEastAuYr, vNorthAuYr, mjd) {
+  const dtYr = (mjd - mjd0) / DAYS_PER_YR;
+  const E0 = earthHeliocentricEQ(mjd0);
+  const Et = earthHeliocentricEQ(mjd);
+  const { u, eEast, eNorth } = skyBasis(ra0, dec0);
+  const r0 = [E0[0] + D0 * u[0], E0[1] + D0 * u[1], E0[2] + D0 * u[2]];
+  const r0Mag = Math.hypot(r0[0], r0[1], r0[2]);
+  const grav = -0.5 * (AU_PER_YR_SQ_GM / (r0Mag * r0Mag * r0Mag)) * dtYr * dtYr;
+  const rt = [
+    r0[0] + (vEastAuYr * eEast[0] + vNorthAuYr * eNorth[0]) * dtYr + grav * r0[0],
+    r0[1] + (vEastAuYr * eEast[1] + vNorthAuYr * eNorth[1]) * dtYr + grav * r0[1],
+    r0[2] + (vEastAuYr * eEast[2] + vNorthAuYr * eNorth[2]) * dtYr + grav * r0[2],
+  ];
+  const dx = rt[0] - Et[0], dy = rt[1] - Et[1], dz = rt[2] - Et[2];
+  const dist = Math.hypot(dx, dy, dz);
+  return {
+    ra: ((Math.atan2(dy, dx) / DEG) % 360 + 360) % 360,
+    dec: Math.asin(Math.max(-1, Math.min(1, dz / dist))) / DEG,
+  };
+}
+
+// ======================== IMAGE CLEANING + GAIA DR4 MASKING + SEPARABLE PSF MATCHED FILTER ========================
+function buildCleanFrame(warpFits, stackFits, gaiaStars) {
+  const { nx, ny, data: w, header } = warpFits;
+  const sw = robustStatsFast(w);
+  if (sw.validFrac < 0.25) return { validFrac: sw.validFrac, header, nx, ny, skipped: true };
+
+  const s = stackFits.data;
+  const ss = robustStatsFast(s);
+
+  // Fit linear flux scaling alpha from unsaturated bright stationary stars in stack
+  let alpha = (header.EXPTIME || 40) / (stackFits.header.EXPTIME || 900);
+  const ratios = [];
+  for (let i = 0; i < nx * ny; i += 3) {
+    if (!Number.isFinite(w[i]) || !Number.isFinite(s[i])) continue;
+    const sv = s[i] - ss.median, wv = w[i] - sw.median;
+    if (sv > 12 * ss.sigma && sv < 40000 && wv > 5 * sw.sigma) ratios.push(wv / sv);
+  }
+  if (ratios.length >= 25) {
+    ratios.sort((a, b) => a - b);
+    alpha = ratios[Math.floor(ratios.length / 2)];
+  }
+
+  const diff = new Float32Array(nx * ny);
+  for (let i = 0; i < nx * ny; i++) {
+    if (!Number.isFinite(w[i]) || !Number.isFinite(s[i])) { diff[i] = NaN; continue; }
+    const sv = s[i] - ss.median;
+    // Mask saturated bright cores (>80 sigma in stack) AND negative stack ringing holes (<-6 sigma)
+    if (sv > 80 * ss.sigma || sv < -6 * ss.sigma) { diff[i] = NaN; continue; }
+    diff[i] = (w[i] - sw.median) - alpha * sv;
+  }
+
+  // Dilate raw warp NaN chip-gap boundaries by 5 pixels (kills CCD edge glow)
+  const rawNan = new Uint8Array(nx * ny);
+  for (let i = 0; i < nx * ny; i++) if (!Number.isFinite(w[i])) rawNan[i] = 1;
+  for (let y = 0; y < ny; y++) {
+    for (let x = 0; x < nx; x++) {
+      if (!rawNan[y * nx + x]) continue;
+      // Only dilate boundary pixels (next to a finite pixel) for speed!
+      const isEdge =
+        (x > 0 && !rawNan[y * nx + x - 1]) ||
+        (x + 1 < nx && !rawNan[y * nx + x + 1]) ||
+        (y > 0 && !rawNan[(y - 1) * nx + x]) ||
+        (y + 1 < ny && !rawNan[(y + 1) * nx + x]);
+      if (!isEdge) continue;
+      for (let dy = -5; dy <= 5; dy++) {
+        const yy = y + dy;
+        if (yy < 0 || yy >= ny) continue;
+        for (let dx = -5; dx <= 5; dx++) {
+          const xx = x + dx;
+          if (xx >= 0 && xx < nx) diff[yy * nx + xx] = NaN;
+        }
+      }
+    }
+  }
+
+  // Mask all Gaia DR4 stars propagated to observation epoch with realistic bright-star halo + 45-deg diffraction-spike masks!
+  const mjd = header["MJD-OBS"];
+  const dtGaiaYr = 1858.8795 + mjd / 365.25 - 2017.5;
+  let maskedStars = 0;
+  let spikeStarsMasked = 0;
+  for (const st of gaiaStars) {
+    const g = st.phot_g_mean_mag ?? 21.0;
+    if (g > 21.0) continue;
+    const cosDec = Math.cos(st.dec * DEG);
+    const raE = st.ra + ((st.pmra || 0) * dtGaiaYr) / (3600000 * cosDec);
+    const decE = st.dec + ((st.pmdec || 0) * dtGaiaYr) / 3600000;
+    const px = wcsSkyToPixel(header, raE, decE);
+    if (px.x < -240 || px.x > nx + 240 || px.y < -240 || px.y > ny + 240) continue;
+    let radPx = 4.5;
+    if (g < 9.5) radPx = 115;       // 29" halo for blazing <9.5 mag stars
+    else if (g < 10.5) radPx = 95;  // 24" halo
+    else if (g < 11.5) radPx = 88;  // 22" halo
+    else if (g < 12.5) radPx = 60;  // 15" halo
+    else if (g < 14.0) radPx = 36;  // 9" halo
+    else if (g < 15.5) radPx = 22;  // 5.5" halo
+    else if (g < 17.5) radPx = 12;  // 3"
+    else if (g < 19.5) radPx = 7.5; // 1.9"
+    maskedStars++;
+    const rC = Math.ceil(radPx), r2 = radPx * radPx;
+    for (let y = Math.max(0, Math.floor(px.y) - rC); y <= Math.min(ny - 1, Math.ceil(px.y) + rC); y++) {
+      for (let x = Math.max(0, Math.floor(px.x) - rC); x <= Math.min(nx - 1, Math.ceil(px.x) + rC); x++) {
+        if ((x - px.x) ** 2 + (y - px.y) ** 2 <= r2) diff[y * nx + x] = NaN;
+      }
+    }
+    // Mask 45-degree diagonal diffraction spikes for rare very bright stars (G < 10.5) — zero effect on background grain!
+    if (g < 10.5) {
+      spikeStarsMasked++;
+      const spikeLen = g < 9.5 ? 230 : 160; // up to ~57" along diagonals
+      const halfW = g < 9.5 ? 13 : 10;      // ~2.5-3.2" half-width across spike
+      for (let y = Math.max(0, Math.floor(px.y - spikeLen)); y <= Math.min(ny - 1, Math.ceil(px.y + spikeLen)); y++) {
+        const dy = y - px.y;
+        // Two diagonals: x = px.x + dy and x = px.x - dy
+        for (const cx of [px.x + dy, px.x - dy]) {
+          const x0 = Math.max(0, Math.floor(cx - halfW));
+          const x1 = Math.min(nx - 1, Math.ceil(cx + halfW));
+          for (let x = x0; x <= x1; x++) diff[y * nx + x] = NaN;
+        }
+      }
+    }
+  }
+
+  // Also mask bright static stack wings/diffraction halos (>10 sigma in stack dilated 5 px — catches off-edge & uncataloged stars!)
+  for (let y = 5; y < ny - 5; y++) {
+    for (let x = 5; x < nx - 5; x++) {
+      const sv = s[y * nx + x] - ss.median;
+      if (sv > 10 * ss.sigma && Number.isFinite(diff[y * nx + x])) {
+        for (let dy = -5; dy <= 5; dy++) {
+          for (let dx = -5; dx <= 5; dx++) {
+            if (dx * dx + dy * dy <= 25) diff[(y + dy) * nx + (x + dx)] = NaN;
+          }
+        }
+      }
+    }
+  }
+
+  // Sharp cosmic-ray cleaner (single-pixel / 2-pixel spikes > 7 sigma whose r=2..3 ring is quiet)
+  const sdPre = robustStatsFast(diff);
+  let crCount = 0;
+  const crHits = [];
+  for (let y = 2; y < ny - 2; y++) {
+    for (let x = 2; x < nx - 2; x++) {
+      const v = diff[y * nx + x];
+      if (!Number.isFinite(v)) continue;
+      if (Math.abs(v - sdPre.median) < 7.5 * sdPre.sigma) continue;
+      // Check 8 pixels on r=2 ring
+      const ring = [
+        diff[(y - 2) * nx + x], diff[(y + 2) * nx + x], diff[y * nx + x - 2], diff[y * nx + x + 2],
+        diff[(y - 2) * nx + x - 2], diff[(y - 2) * nx + x + 2], diff[(y + 2) * nx + x - 2], diff[(y + 2) * nx + x + 2],
+      ].filter((u) => Number.isFinite(u));
+      if (ring.length >= 4) {
+        ring.sort((a, b) => a - b);
+        const rMed = ring[Math.floor(ring.length / 2)];
+        if ((rMed - sdPre.median) < 0.16 * (v - sdPre.median)) {
+          crHits.push([x, y]);
+        }
+      }
+    }
+  }
+  for (const [cx, cy] of crHits) {
+    crCount++;
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const yy = cy + dy, xx = cx + dx;
+        if (yy >= 0 && yy < ny && xx >= 0 && xx < nx) diff[yy * nx + xx] = NaN;
+      }
+    }
+  }
+
+  const sd = robustStatsFast(diff);
+  const zImg = new Float32Array(nx * ny);
+  for (let i = 0; i < nx * ny; i++) {
+    zImg[i] = Number.isFinite(diff[i]) ? (diff[i] - sd.median) / sd.sigma : NaN;
+  }
+
+  // Fast separable 2D Gaussian matched filter (sigma = 1.9 px -> 1D horizontal then 1D vertical!)
+  const mf = separableMatchedFilter(zImg, nx, ny, 1.9);
+  // 2x downsampled map (480x480, 0.5"/px) using local 2x2 max for fast lossless coarse blind search
+  const hx = nx >> 1, hy = ny >> 1;
+  const mfHalf = new Float32Array(hx * hy);
+  for (let y = 0; y < hy; y++) {
+    for (let x = 0; x < hx; x++) {
+      const v0 = mf[(2 * y) * nx + (2 * x)];
+      const v1 = mf[(2 * y) * nx + (2 * x + 1)];
+      const v2 = mf[(2 * y + 1) * nx + (2 * x)];
+      const v3 = mf[(2 * y + 1) * nx + (2 * x + 1)];
+      let best = -Infinity, ok = false;
+      for (const v of [v0, v1, v2, v3]) if (Number.isFinite(v)) { ok = true; if (v > best) best = v; }
+      mfHalf[y * hx + x] = ok ? best : NaN;
+    }
+  }
+
+  return { header, nx, ny, hx, hy, mjd, validFrac: sd.validFrac, sigma: sd.sigma, maskedStars, crCount, mf, mfHalf, rawNan, skipped: false };
+}
+
+// Measure exact CCD NaN-mask dither shift (dx, dy) between two exposures on the same night (for optical-ghost rejection!)
+function measureNanDither(nanA, nanB, nx, ny) {
+  let best = -1, bx = 0, by = 0;
+  for (let dy = -20; dy <= 20; dy += 1) {
+    for (let dx = -20; dx <= 20; dx += 1) {
+      let m = 0;
+      for (let y = 30; y < ny - 30; y += 8) {
+        const y2 = y + dy;
+        for (let x = 30; x < nx - 30; x += 8) {
+          if (nanA[y * nx + x] && nanB[y2 * nx + (x + dx)]) m++;
+        }
+      }
+      if (m > best) { best = m; bx = dx; by = dy; }
+    }
+  }
+  return { dx: bx, dy: by, matches: best };
+}
+
+// Check if a single-night candidate's shift vector matches an anti-parallel optical ghost reflection (~ -0.3x to -1.2x CCD dither!)
+function isOpticalGhost(shifts, ditherEnd) {
+  if (!ditherEnd || ditherEnd.matches < 25) return false;
+  const dMag = Math.hypot(ditherEnd.dx, ditherEnd.dy);
+  if (dMag < 2.5) return false;
+  const last = shifts[shifts.length - 1];
+  const sMag = Math.hypot(last.dx, last.dy);
+  if (sMag < 1.5) return false;
+  const cosAng = (last.dx * ditherEnd.dx + last.dy * ditherEnd.dy) / (sMag * dMag);
+  const ratio = sMag / dMag;
+  // Optical ghosts reflect opposite to telescope dither (cosAng < -0.75) at ~0.3x..1.25x magnitude!
+  return cosAng < -0.75 && ratio >= 0.25 && ratio <= 1.25;
+}
+
+function separableMatchedFilter(zImg, nx, ny, sigma = 1.9) {
+  const rad = 6;
+  const k = new Float32Array(2 * rad + 1);
+  let k2 = 0;
+  for (let i = -rad; i <= rad; i++) {
+    k[i + rad] = Math.exp(-0.5 * (i * i) / (sigma * sigma));
+    k2 += k[i + rad] * k[i + rad];
+  }
+  const tmpVal = new Float32Array(nx * ny);
+  const tmpW = new Float32Array(nx * ny);
+  for (let y = 0; y < ny; y++) {
+    const row = y * nx;
+    for (let x = 0; x < nx; x++) {
+      let acc = 0, w = 0;
+      for (let dx = -rad; dx <= rad; dx++) {
+        const xx = x + dx;
+        if (xx < 0 || xx >= nx) continue;
+        const v = zImg[row + xx];
+        if (!Number.isFinite(v)) continue;
+        const kv = k[dx + rad];
+        acc += v * kv;
+        w += kv * kv;
+      }
+      tmpVal[row + x] = acc;
+      tmpW[row + x] = w;
+    }
+  }
+  const out = new Float32Array(nx * ny);
+  const minW = 0.35 * k2 * k2;
+  for (let y = 0; y < ny; y++) {
+    for (let x = 0; x < nx; x++) {
+      let acc = 0, w = 0;
+      for (let dy = -rad; dy <= rad; dy++) {
+        const yy = y + dy;
+        if (yy < 0 || yy >= ny) continue;
+        const kv = k[dy + rad];
+        acc += tmpVal[yy * nx + x] * kv;
+        w += tmpW[yy * nx + x] * kv * kv;
+      }
+      out[y * nx + x] = w > minW ? acc / Math.sqrt(w) : NaN;
+    }
+  }
+  // Empirical MAD normalization
+  const st = robustStatsFast(out, 11);
+  for (let i = 0; i < nx * ny; i++) if (Number.isFinite(out[i])) out[i] = (out[i] - st.median) / st.sigma;
+  return out;
+}
+
+// ======================== STRICT 5-GATE VETTER ON FULL 960x960 NATIVE PIXELS ========================
+function vetFullRes(frames, shifts, x0, y0, minLoo = 5.5, requireThreeNights = false) {
+  const { nx, ny } = frames[0];
+  const minReq = frames.length <= 3 ? frames.length : Math.max(3, Math.ceil(frames.length * 0.6));
+  // First refine (x0, y0) within +-2 px on full native grid
+  let bx = x0, by = y0, bestLoo = -Infinity;
+  for (let dy = -2; dy <= 2; dy++) {
+    for (let dx = -2; dx <= 2; dx++) {
+      const tx = x0 + dx, ty = y0 + dy;
+      let sum = 0, cnt = 0, maxV = -Infinity;
+      for (let k = 0; k < frames.length; k++) {
+        const v = sampleBilinear(frames[k].mf, nx, ny, tx + shifts[k].dx, ty + shifts[k].dy);
+        if (Number.isFinite(v)) { sum += v; cnt++; if (v > maxV) maxV = v; }
+      }
+      if (cnt >= minReq) {
+        const loo = (sum - maxV) / Math.sqrt(cnt - 1);
+        if (loo > bestLoo) { bestLoo = loo; bx = tx; by = ty; }
+      }
+    }
+  }
+
+  const perFrame = [];
+  for (let k = 0; k < frames.length; k++) {
+    const v = sampleBilinear(frames[k].mf, nx, ny, bx + shifts[k].dx, by + shifts[k].dy);
+    perFrame.push(Number.isFinite(v) ? Number(v.toFixed(2)) : null);
+  }
+  const valid = perFrame.filter((v) => v != null);
+  if (valid.length < minReq) return { pass: false, reason: "too_few_epochs" };
+
+  const sum = valid.reduce((a, b) => a + b, 0);
+  const snr = sum / Math.sqrt(valid.length);
+  const maxOne = Math.max(...valid);
+  const looSnr = (sum - maxOne) / Math.sqrt(valid.length - 1);
+  const minVal = Math.min(...valid);
+  const posFrac = valid.filter((v) => v > 2.0).length / valid.length;
+  // Multi-night requirement:
+  // - Scan B (>=2 nights): >=2 nights with consistent flux (single-frame night needs >=3.5s; multi-frame night needs >=2.8s & >=45% of peak)
+  // - Scan C (>=3 nights): MUST have >=3 distinct observing nights (eliminates under-constrained 2-night accidental linkages!)
+  // Use UTC-17:17 (daytime in both Chile W84 & Hawaii F51!) so exposures straddling UTC midnight stay in 1 observing night!
+  const obsNight = (mjd) => Math.floor(mjd - 0.72);
+  const totalNights = new Set(frames.map((f) => obsNight(f.mjd))).size;
+  const nightVals = new Map();
+  for (let k = 0; k < frames.length; k++) {
+    const n = obsNight(frames[k].mjd);
+    if (perFrame[k] != null) {
+      if (!nightVals.has(n)) nightVals.set(n, []);
+      nightVals.get(n).push(perFrame[k]);
+    }
+  }
+  const nightStats = [...nightVals.values()]
+    .map((arr) => ({ mean: arr.reduce((a, b) => a + b, 0) / arr.length, count: arr.length }))
+    .sort((a, b) => b.mean - a.mean);
+  const nightMeans = nightStats.map((s) => s.mean);
+  if (totalNights >= 2) {
+    if (nightStats.length < 2) {
+      return { pass: false, reason: "inconsistent_multi_night_flux", snr, looSnr, nightMeans };
+    }
+    const minSecondNight = nightStats[1].count === 1 ? 3.5 : (requireThreeNights ? 2.5 : 2.8);
+    if (nightStats[1].mean < minSecondNight || nightStats[1].mean < 0.45 * nightStats[0].mean) {
+      return { pass: false, reason: "inconsistent_multi_night_flux", snr, looSnr, nightMeans };
+    }
+    if (requireThreeNights) {
+      if (nightStats.length < 3) {
+        return { pass: false, reason: "needs_three_distinct_nights", snr, looSnr, nightMeans };
+      }
+      const minThirdNight = nightStats[2].count === 1 ? 2.8 : 2.0;
+      if (nightStats[2].mean < minThirdNight || nightStats[2].mean < 0.30 * nightStats[0].mean) {
+        return { pass: false, reason: "weak_or_vanished_on_third_night", snr, looSnr, nightMeans };
+      }
+    } else if (nightStats.length >= 3 && nightStats[2].mean < 1.8) {
+      return { pass: false, reason: "vanished_on_third_night", snr, looSnr, nightMeans };
+    }
+  }
+  // For 3-frame bursts, require ALL 3 frames > 2.8 sigma so 2-frame coincidences & weak ghosts cannot pass!
+  if (looSnr < minLoo || posFrac < 0.7 || (frames.length === 3 && minVal < 2.8)) {
+    return { pass: false, reason: "inconsistent_epochs", snr, looSnr, posFrac };
+  }
+
+  // Gate 2: Must actually MOVE (>= 7 px = 1.75" total displacement across the burst!)
+  const maxShiftPx = Math.max(...shifts.map((s) => Math.hypot(s.dx, s.dy)));
+  if (maxShiftPx < 7.0) return { pass: false, reason: "stationary_source", maxShiftPx };
+
+  // Gate 3: Self-vetting Sub-Pixel Centroid Lock (rejects trajectories latching onto off-center noise/edge blips!)
+  const offsets = [];
+  for (let k = 0; k < frames.length; k++) {
+    if (perFrame[k] == null || perFrame[k] < 2.0) continue;
+    const cx = bx + shifts[k].dx, cy = by + shifts[k].dy;
+    let bestV = -Infinity, pdx = 0, pdy = 0;
+    for (let dy = -3; dy <= 3; dy++) {
+      for (let dx = -3; dx <= 3; dx++) {
+        const v = sampleBilinear(frames[k].mf, nx, ny, cx + dx, cy + dy);
+        if (Number.isFinite(v) && v > bestV) { bestV = v; pdx = dx; pdy = dy; }
+      }
+    }
+    offsets.push(Math.hypot(pdx, pdy));
+  }
+  const rmsOffsetPx = offsets.length > 0 ? Math.sqrt(offsets.reduce((a, r) => a + r * r, 0) / offsets.length) : 99;
+  const wellCenteredFrac = offsets.length > 0 ? offsets.filter((r) => r <= 1.8).length / offsets.length : 0;
+  if (rmsOffsetPx > 1.65 || wellCenteredFrac < 0.65) {
+    return { pass: false, reason: "centroid_jitter_off_track", snr, looSnr, rmsOffsetPx: Number(rmsOffsetPx.toFixed(2)) };
+  }
+
+  // Gate 3: Anti-dipole annulus (r = 3.5..7 px)
+  let minAnn = Infinity;
+  for (let dy = -7; dy <= 7; dy += 2) {
+    for (let dx = -7; dx <= 7; dx += 2) {
+      const r = Math.hypot(dx, dy);
+      if (r < 3.5 || r > 7.2) continue;
+      let aS = 0, aC = 0;
+      for (let k = 0; k < frames.length; k++) {
+        const v = sampleBilinear(frames[k].mf, nx, ny, bx + dx + shifts[k].dx, by + dy + shifts[k].dy);
+        if (Number.isFinite(v)) { aS += v; aC++; }
+      }
+      if (aC >= 3) { const av = aS / Math.sqrt(aC); if (av < minAnn) minAnn = av; }
+    }
+  }
+  if (minAnn < -4.0 && Math.abs(minAnn) / snr > 0.5) return { pass: false, reason: "dipole_artifact", snr, minAnn };
+
+  // Gate 4: PSF ring sharpness (r = 2 px should be 25%..95% of peak)
+  let rS = 0, rC = 0;
+  for (const [dx, dy] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) {
+    let s2 = 0, c2 = 0;
+    for (let k = 0; k < frames.length; k++) {
+      const v = sampleBilinear(frames[k].mf, nx, ny, bx + dx + shifts[k].dx, by + dy + shifts[k].dy);
+      if (Number.isFinite(v)) { s2 += v; c2++; }
+    }
+    if (c2 >= 3) { rS += s2 / Math.sqrt(c2); rC++; }
+  }
+  const ringRatio = rC > 0 ? (rS / rC) / snr : 0;
+  if (ringRatio < 0.25 || ringRatio > 0.96) return { pass: false, reason: "bad_psf_shape", ringRatio };
+
+  // Gate 5 (v3): Universal 1D Streak / Diffraction-Spike & Elongation Gate (rotation-invariant across ALL camera rotator PAs!)
+  // Builds a 17x17 stacked patch around (bx, by) and checks:
+  //   (a) Directional outer ridges at r = +-6, +-8 px across 12 angles (0..165 deg) -> kills diffraction spikes at ANY angle!
+  //   (b) 2D second-central-moment axis ratio (a/b = sqrt(lambda1/lambda2)) inside r <= 7 px -> kills linear trails/streaks!
+  const pRad = 8, pSz = 2 * pRad + 1;
+  const patch = new Float32Array(pSz * pSz);
+  for (let dy = -pRad; dy <= pRad; dy++) {
+    for (let dx = -pRad; dx <= pRad; dx++) {
+      let sP = 0, cP = 0;
+      for (let k = 0; k < frames.length; k++) {
+        const v = sampleBilinear(frames[k].mf, nx, ny, bx + dx + shifts[k].dx, by + dy + shifts[k].dy);
+        if (Number.isFinite(v)) { sP += v; cP++; }
+      }
+      patch[(dy + pRad) * pSz + (dx + pRad)] = cP >= 2 ? sP / Math.sqrt(cP) : NaN;
+    }
+  }
+  const samplePatch = (dx, dy) => {
+    const ix = Math.round(dx) + pRad, iy = Math.round(dy) + pRad;
+    if (ix < 0 || ix >= pSz || iy < 0 || iy >= pSz) return NaN;
+    return patch[iy * pSz + ix];
+  };
+  let maxSymRidge = 0, maxRidgeContrast = 0;
+  for (let aIdx = 0; aIdx < 12; aIdx++) {
+    const th = (aIdx * Math.PI) / 12;
+    const ct = Math.cos(th), st = Math.sin(th);
+    const pVals = [6, 8].map((r) => samplePatch(r * ct, r * st)).filter(Number.isFinite);
+    const nVals = [-6, -8].map((r) => samplePatch(r * ct, r * st)).filter(Number.isFinite);
+    const perpVals = [-8, -6, 6, 8].map((r) => samplePatch(-r * st, r * ct)).filter(Number.isFinite);
+    const posMean = pVals.length > 0 ? pVals.reduce((a, b) => a + b, 0) / pVals.length : 0;
+    const negMean = nVals.length > 0 ? nVals.reduce((a, b) => a + b, 0) / nVals.length : 0;
+    const perpMean = perpVals.length > 0 ? perpVals.reduce((a, b) => a + b, 0) / perpVals.length : 0;
+    const symRidge = Math.min(posMean, negMean) / snr;
+    if (symRidge > maxSymRidge) maxSymRidge = symRidge;
+    const asymRidge = Math.max(posMean, negMean) / snr;
+    const contrast = ((posMean + negMean) * 0.5 - perpMean) / snr;
+    if (asymRidge > 0.42 && contrast > maxRidgeContrast) maxRidgeContrast = contrast;
+  }
+  if (maxSymRidge > 0.25 || maxRidgeContrast > 0.28) {
+    return { pass: false, reason: "diffraction_spike_streak", snr, looSnr, maxSymRidge: Number(maxSymRidge.toFixed(2)), maxRidgeContrast: Number(maxRidgeContrast.toFixed(2)) };
+  }
+
+  // 2D second moments on positive core/wing pixels (r <= 7 px, v > max(1.8, 0.22 * snr))
+  let wSum = 0, mx = 0, my = 0;
+  const threshM = Math.max(1.8, 0.22 * snr);
+  for (let dy = -7; dy <= 7; dy++) {
+    for (let dx = -7; dx <= 7; dx++) {
+      if (dx * dx + dy * dy > 49) continue;
+      const v = patch[(dy + pRad) * pSz + (dx + pRad)];
+      if (Number.isFinite(v) && v > threshM) { wSum += v; mx += v * dx; my += v * dy; }
+    }
+  }
+  let axisRatio = 1.0;
+  if (wSum > 0) {
+    mx /= wSum; my /= wSum;
+    let ixx = 0, iyy = 0, ixy = 0;
+    for (let dy = -7; dy <= 7; dy++) {
+      for (let dx = -7; dx <= 7; dx++) {
+        if (dx * dx + dy * dy > 49) continue;
+        const v = patch[(dy + pRad) * pSz + (dx + pRad)];
+        if (Number.isFinite(v) && v > threshM) {
+          ixx += v * (dx - mx) * (dx - mx);
+          iyy += v * (dy - my) * (dy - my);
+          ixy += v * (dx - mx) * (dy - my);
+        }
+      }
+    }
+    ixx /= wSum; iyy /= wSum; ixy /= wSum;
+    const tr = ixx + iyy;
+    const disc = Math.sqrt(Math.max(0, (ixx - iyy) * (ixx - iyy) + 4 * ixy * ixy));
+    const l1 = Math.max(0.25, 0.5 * (tr + disc));
+    const l2 = Math.max(0.25, 0.5 * (tr - disc));
+    axisRatio = Math.sqrt(l1 / l2);
+  }
+  if (axisRatio > 2.4) {
+    return { pass: false, reason: "elongated_streak", snr, looSnr, axisRatio: Number(axisRatio.toFixed(2)) };
+  }
+
+  // Estimate approximate magnitude calibrated from survey single-exposure 5-sigma depth (PS1 ~ 21.1, DECam ~ 23.0-23.5)
+  const medSingle = [...valid].sort((a, b) => a - b)[Math.floor(valid.length / 2)];
+  const depth5 = frames[0].depth5Sigma || 21.1;
+  const approxRmag = depth5 - 2.5 * Math.log10(Math.max(0.2, medSingle) / 5.0);
+  // Record anchor position at last frame (for shared-anchor deduplication across different trial distances!)
+  const lastShift = shifts[shifts.length - 1];
+  return {
+    pass: true,
+    x: bx,
+    y: by,
+    endX: Number((bx + lastShift.dx).toFixed(1)),
+    endY: Number((by + lastShift.dy).toFixed(1)),
+    snr: Number(snr.toFixed(2)),
+    looSnr: Number(looSnr.toFixed(2)),
+    rmsOffsetPx: Number(rmsOffsetPx.toFixed(2)),
+    axisRatio: Number(axisRatio.toFixed(2)),
+    maxSymRidge: Number(maxSymRidge.toFixed(2)),
+    posFrac: Number(posFrac.toFixed(2)),
+    perFrame,
+    approxRmag: Number(approxRmag.toFixed(2)),
+    maxShiftArcsec: Number((maxShiftPx * 0.25).toFixed(2)),
+  };
+}
+
+// Fast 480x480 coarse shift-and-stack for one shift vector -> collects ALL distinct peaks above coarseLooThresh!
+function scanShiftsCoarse(frames, shifts, coarseLooThresh = 6.2) {
+  const hx = frames[0].hx, hy = frames[0].hy;
+  const hShifts = shifts.map((s) => ({ dx: Math.round(s.dx / 2), dy: Math.round(s.dy / 2) }));
+  const minReq = frames.length <= 3 ? frames.length : Math.max(3, Math.ceil(frames.length * 0.6));
+  const peaks = [];
+
+  for (let y = 6; y < hy - 6; y++) {
+    for (let x = 6; x < hx - 6; x++) {
+      let sum = 0, cnt = 0, maxV = -Infinity;
+      for (let k = 0; k < frames.length; k++) {
+        const ix = x + hShifts[k].dx;
+        const iy = y + hShifts[k].dy;
+        if (ix < 0 || ix >= hx || iy < 0 || iy >= hy) continue;
+        const v = frames[k].mfHalf[iy * hx + ix];
+        if (Number.isFinite(v)) { sum += v; cnt++; if (v > maxV) maxV = v; }
+      }
+      if (cnt >= minReq) {
+        const loo = (sum - maxV) / Math.sqrt(cnt - 1);
+        if (loo >= coarseLooThresh) {
+          peaks.push({ x: x * 2, y: y * 2, loo });
+        }
+      }
+    }
+  }
+  if (peaks.length === 0) return [];
+  // Keep top local maxima separated by >= 10 px
+  peaks.sort((a, b) => b.loo - a.loo);
+  const kept = [];
+  for (const p of peaks) {
+    if (!kept.some((k) => Math.hypot(k.x - p.x, k.y - p.y) < 12)) {
+      kept.push(p);
+      if (kept.length >= 6) break;
+    }
+  }
+  return kept;
+}
+
+function dedupeCandidates(list, radiusPx = 16) {
+  list.sort((a, b) => b.looSnr - a.looSnr);
+  const out = [];
+  for (const c of list) {
+    // Deduplicate if EITHER the start position (x,y) OR the end-epoch anchor (endX,endY) matches an already kept candidate!
+    const dup = out.some(
+      (o) =>
+        Math.hypot(o.x - c.x, o.y - c.y) < radiusPx ||
+        (o.endX != null && c.endX != null && Math.hypot(o.endX - c.endX, o.endY - c.endY) < radiusPx)
+    );
+    if (!dup) out.push(c);
+  }
+  return out;
+}
+
+// Cross-match a candidate (ra, dec, mjdRef) against IMCCE SkyBoT known Solar System bodies!
+function crossMatchSkyBoT(cand, skybotList) {
+  let best = null;
+  let bestSep = Infinity;
+  const cosDec = Math.cos(cand.dec * DEG);
+  for (const night of skybotList || []) {
+    if (Math.abs(night.mjd - cand.mjdRef) > 0.5) continue;
+    const dtHr = (cand.mjdRef - night.mjd) * 24;
+    for (const obj of night.objects || []) {
+      const predRa = obj.raDeg + (obj.dRaArcsecHr * dtHr) / (3600 * cosDec);
+      const predDec = obj.decDeg + (obj.dDecArcsecHr * dtHr) / 3600;
+      const sepArcsec = Math.hypot((cand.ra - predRa) * cosDec * 3600, (cand.dec - predDec) * 3600);
+      if (sepArcsec < bestSep) {
+        bestSep = sepArcsec;
+        best = { ...obj, sepArcsec: Number(sepArcsec.toFixed(2)) };
+      }
+    }
+  }
+  if (best && bestSep <= 20.0) {
+    return { status: "KNOWN_MPC", match: best };
+  }
+  return { status: "UNKNOWN_CANDIDATE", match: null };
+}
+
+function main() {
+  const tStart = Date.now();
+  const manifest = JSON.parse(fs.readFileSync(path.join(DATA_DIR, "wild_manifest.json"), "utf8"));
+  const gaiaFile = path.join(DATA_DIR, "gaia_dr4_wild.json");
+  const gaiaStars = fs.existsSync(gaiaFile) ? JSON.parse(fs.readFileSync(gaiaFile, "utf8")).stars : [];
+
+  console.log(`=== WILD BLIND SKY SCAN: RA=${manifest.target.ra}, Dec=${manifest.target.dec} (4' x 4' = 960x960 px) ===`);
+  console.log("1) Loading, calibrating, Gaia-masking, and PSF-filtering real PS1 r/i warps...");
+  const stacksByFilter = {};
+  for (const [flt, fname] of Object.entries(manifest.stacks)) {
+    stacksByFilter[flt] = readFITS(path.join(DATA_DIR, fname));
+  }
+
+  const frames = [];
+  const depth5Sigma = manifest.depth5Sigma || 21.1;
+  for (const rec of manifest.warps || []) {
+    const wf = readFITS(path.join(DATA_DIR, rec.file));
+    const st = stacksByFilter[rec.filter];
+    if (!st) continue;
+    const cf = buildCleanFrame(wf, st, gaiaStars);
+    if (cf.skipped) {
+      console.log(`   Skipping warp ${rec.index} (${rec.file}) — chip gap (valid=${(cf.validFrac * 100).toFixed(0)}%)`);
+      continue;
+    }
+    frames.push({ ...cf, depth5Sigma, rec });
+    console.log(`   Warp ${rec.index} (${rec.filter}) | MJD ${cf.mjd.toFixed(4)} | valid=${(cf.validFrac * 100).toFixed(1)}% | noise=${cf.sigma.toFixed(1)} ADU | Gaia masked=${cf.maskedStars} | CR hits=${cf.crCount}`);
+  }
+
+  // Dynamically group frames by observing night:
+  const byNight = new Map();
+  for (const f of frames) {
+    const n = Math.floor(f.mjd - 0.72);
+    if (!byNight.has(n)) byNight.set(n, []);
+    byNight.get(n).push(f);
+  }
+  const nightsSorted = [...byNight.keys()].sort((a, b) => a - b);
+  // Best single night (>= 3 frames) for Scan A fast movers:
+  let bestSingleNight = [];
+  for (const n of nightsSorted) {
+    if (byNight.get(n).length > bestSingleNight.length) bestSingleNight = byNight.get(n);
+  }
+  // Best 2-day pair of nights for Scan B KBOs (20-120 AU):
+  let bestPairNights = [];
+  for (let i = 0; i < nightsSorted.length; i++) {
+    const win = frames.filter((f) => f.mjd >= byNight.get(nightsSorted[i])[0].mjd - 0.1 && f.mjd <= byNight.get(nightsSorted[i])[0].mjd + 2.5);
+    if (win.length > bestPairNights.length) bestPairNights = win;
+  }
+  console.log(`\nFrame subsets ready: Single-night fast=${bestSingleNight.length} | 2-day KBO=${bestPairNights.length} | Full 11-day TNO/P9=${frames.length}`);
+
+  // Optional --self-test mode: inject a synthetic 48 AU KBO and a synthetic 480 AU Planet Nine into the real
+  // matched-filter maps (automatically choosing clean unmasked open-sky paths!) to verify v2 sensitivity!
+  if (SELF_TEST && frames.length >= 5) {
+    console.log("\n[SELF-TEST] Injecting synthetic 48 AU KBO (r~21.3) and 480 AU Planet Nine (r~21.4) into real 4'x4' PS1 pixels...");
+    const findCleanStart = (subset, D, vE, vN, preferX, preferY) => {
+      const ref = subset[0];
+      let best = null, bestDist = Infinity;
+      for (let y0 = 120; y0 <= ref.ny - 120; y0 += 20) {
+        for (let x0 = 120; x0 <= ref.nx - 120; x0 += 20) {
+          const sky0 = wcsPixelToSky(ref.header, x0, y0);
+          let allOk = true;
+          for (const f of subset) {
+            const sky = predictSkyPosition(sky0.ra, sky0.dec, ref.mjd, D, vE, vN, f.mjd);
+            const px = wcsSkyToPixel(f.header, sky.ra, sky.dec);
+            const ix = Math.round(px.x), iy = Math.round(px.y);
+            if (ix < 25 || ix >= f.nx - 25 || iy < 25 || iy >= f.ny - 25) { allOk = false; break; }
+            if (!Number.isFinite(f.mf[iy * f.nx + ix])) { allOk = false; break; }
+          }
+          if (allOk) {
+            const d = Math.hypot(x0 - preferX, y0 - preferY);
+            if (d < bestDist) { bestDist = d; best = { x0, y0 }; }
+          }
+        }
+      }
+      return best;
+    };
+    const injectIntoSubset = (subset, label, D, vE, vN, peakSnr, preferX, preferY) => {
+      const start = findCleanStart(subset, D, vE, vN, preferX, preferY);
+      if (!start) { console.log(`   [SELF-TEST] Could not find fully unmasked path for ${label}`); return; }
+      const { x0, y0 } = start;
+      const ref = subset[0];
+      const sky0 = wcsPixelToSky(ref.header, x0, y0);
+      console.log(`   [SELF-TEST] Injected ${label} at (x=${x0}, y=${y0}) | RA=${sky0.ra.toFixed(5)}, Dec=${sky0.dec.toFixed(5)} | D=${D} AU, v=(${vE}, ${vN}) AU/yr`);
+      for (const f of subset) {
+        const sky = predictSkyPosition(sky0.ra, sky0.dec, ref.mjd, D, vE, vN, f.mjd);
+        const px = wcsSkyToPixel(f.header, sky.ra, sky.dec);
+        // Matched-filter PSF response has effective sigma ~ 1.9 * sqrt(2) = 2.68 px
+        for (let dy = -9; dy <= 9; dy++) {
+          const yy = Math.round(px.y) + dy;
+          if (yy < 0 || yy >= f.ny) continue;
+          for (let dx = -9; dx <= 9; dx++) {
+            const xx = Math.round(px.x) + dx;
+            if (xx < 0 || xx >= f.nx) continue;
+            if (!Number.isFinite(f.mf[yy * f.nx + xx])) continue;
+            const g = Math.exp(-0.5 * ((xx - px.x) ** 2 + (yy - px.y) ** 2) / (2.68 * 2.68));
+            f.mf[yy * f.nx + xx] += peakSnr * g;
+          }
+        }
+        // Refresh 2x downsampled coarse map around injected path
+        for (let y = Math.max(0, Math.floor((px.y - 12) / 2)); y <= Math.min(f.hy - 1, Math.ceil((px.y + 12) / 2)); y++) {
+          for (let x = Math.max(0, Math.floor((px.x - 12) / 2)); x <= Math.min(f.hx - 1, Math.ceil((px.x + 12) / 2)); x++) {
+            let best = -Infinity, ok = false;
+            for (const v of [f.mf[(2 * y) * f.nx + 2 * x], f.mf[(2 * y) * f.nx + 2 * x + 1], f.mf[(2 * y + 1) * f.nx + 2 * x], f.mf[(2 * y + 1) * f.nx + 2 * x + 1]]) {
+              if (Number.isFinite(v)) { ok = true; if (v > best) best = v; }
+            }
+            f.mfHalf[y * f.hx + x] = ok ? best : NaN;
+          }
+        }
+      }
+    };
+    if (bestPairNights.length >= 4) injectIntoSubset(bestPairNights, "48 AU KBO", 48, 0.35, 0.08, 4.4, 260, 420);
+    injectIntoSubset(frames, "480 AU Planet Nine", 480, 0.09, 0.03, 4.2, 260, 560);
+  }
+
+  // =========================================================================
+  // SCAN A: FAST MOVERS (Main Belt Asteroids / Trojans) — OPTIONAL (--include-asteroids)
+  // =========================================================================
+  const scanARaw = [];
+  let countA = 0;
+  let ghostsRejectedA = 0;
+  const nightADither = bestSingleNight.length >= 3
+    ? measureNanDither(bestSingleNight[0].rawNan, bestSingleNight[bestSingleNight.length - 1].rawNan, bestSingleNight[0].nx, bestSingleNight[0].ny)
+    : null;
+
+  if (INCLUDE_ASTEROIDS && bestSingleNight.length >= 3) {
+    console.log(`\n2) SCAN A (--include-asteroids) — Fast Movers (>=10"/h) on MJD ${bestSingleNight[0]?.mjd.toFixed(2)} (${bestSingleNight.length} frames)...`);
+    if (nightADither) {
+      console.log(`   Measured single-night CCD NaN dither (first -> last frame): dx=${nightADither.dx} px, dy=${nightADither.dy} px (matches=${nightADither.matches})`);
+    }
+    const mjd0 = bestSingleNight[0].mjd;
+    for (let vRa = -50; vRa <= 10; vRa += 2.0) {
+      for (let vDec = -20; vDec <= 20; vDec += 2.0) {
+        if (Math.hypot(vRa, vDec) < 10.0) continue;
+        countA++;
+        const shifts = bestSingleNight.map((f) => {
+          const dtHr = (f.mjd - mjd0) * 24;
+          return { dx: -(vRa * dtHr) / 0.25, dy: (vDec * dtHr) / 0.25 };
+        });
+        const coarsePeaks = scanShiftsCoarse(bestSingleNight, shifts, 6.2);
+        for (const p of coarsePeaks) {
+          const v = vetFullRes(bestSingleNight, shifts, p.x, p.y, 6.0);
+          if (v.pass) {
+            if (isOpticalGhost(shifts, nightADither)) { ghostsRejectedA++; continue; }
+            const sky = wcsPixelToSky(bestSingleNight[0].header, v.x, v.y);
+            const cand = {
+              scan: "SCAN_A_FAST",
+              classGuess: Math.hypot(vRa, vDec) > 22 ? "MAIN BELT ASTEROID" : "TROJAN / OUTER ASTEROID",
+              ra: Number(sky.ra.toFixed(6)),
+              dec: Number(sky.dec.toFixed(6)),
+              mjdRef: Number(mjd0.toFixed(6)),
+              vRaArcsecHr: vRa,
+              vDecArcsecHr: vDec,
+              ...v,
+            };
+            scanARaw.push({ ...cand, skybot: crossMatchSkyBoT(cand, manifest.skybot) });
+          }
+        }
+      }
+    }
+  } else {
+    console.log("\n2) SCAN A (Fast Asteroids) — skipped (Outer Solar System D >= 30 AU default mode; pass --include-asteroids to enable).");
+  }
+  const scanACands = dedupeCandidates(scanARaw, 16);
+  if (INCLUDE_ASTEROIDS) {
+    console.log(`   Scan A tested ${countA} velocity vectors -> ${scanACands.length} vetted moving detections (optical ghosts rejected: ${ghostsRejectedA})!`);
+    scanACands.forEach((c, i) => {
+      const tag = c.skybot.status === "KNOWN_MPC" ? `KNOWN: ${c.skybot.match.name} (${c.skybot.match.objClass}, V=${c.skybot.match.vMag}, sep=${c.skybot.match.sepArcsec}")` : "*** POTENTIALLY UNKNOWN ***";
+      console.log(`     [A-${i + 1}] ${tag} | RA=${c.ra}, Dec=${c.dec} | rate=(${c.vRaArcsecHr}, ${c.vDecArcsecHr})"/h | SNR=${c.snr}s (LOO=${c.looSnr}s) | r~${c.approxRmag} | rms=${c.rmsOffsetPx}px`);
+    });
+  }
+
+  // Helper: compute exact PSF-matched velocity grid half-steps so worst-case shift error over dtYr is <= maxErrPx (default 2.0 px = 0.5"!)
+  const calcNHalf = (D, dtYr, maxErrPx = 2.0) => {
+    const vMax = 1.3 * ((2 * Math.PI) / Math.sqrt(D));
+    const maxErrArcsec = maxErrPx * 0.25;
+    const dvMax = (2 * maxErrArcsec * D) / (RAD_TO_ARCSEC * Math.max(1e-5, dtYr));
+    return Math.max(2, Math.min(14, Math.ceil(vMax / dvMax)));
+  };
+
+  // Refine (vE, vN) around a coarse detection peak by +-0.5 dv before final vetting so centroid locks < 0.5 px!
+  const refineAndVet3D = (subset, centerSky, mjd0, D, vE0, vN0, dv, px0, py0, minLoo, requireThreeNights = false) => {
+    const ref = subset[0];
+    let best = null;
+    for (const de of [-0.5, 0, 0.5]) {
+      for (const dn of [-0.5, 0, 0.5]) {
+        const vE = vE0 + de * dv, vN = vN0 + dn * dv;
+        const shifts = subset.map((f) => {
+          const sky = predictSkyPosition(centerSky.ra, centerSky.dec, mjd0, D, vE, vN, f.mjd);
+          const px = wcsSkyToPixel(f.header, sky.ra, sky.dec);
+          return { dx: px.x - ref.nx / 2, dy: px.y - ref.ny / 2 };
+        });
+        const v = vetFullRes(subset, shifts, px0, py0, minLoo, requireThreeNights);
+        if (v.pass && (!best || v.looSnr > best.v.looSnr)) {
+          best = { v, vE, vN };
+        }
+      }
+    }
+    return best;
+  };
+
+  // =========================================================================
+  // SCAN B: KUIPER BELT OBJECTS (30-120 AU) — REQUIRES >= 2 DISTINCT NIGHTS!
+  // =========================================================================
+  const pairNightCount = new Set(bestPairNights.map((f) => Math.floor(f.mjd - 0.72))).size;
+  console.log(`\n3) SCAN B — Kuiper Belt Objects (30-120 AU) on ${bestPairNights.length} frames (${pairNightCount} distinct nights)...`);
+  const scanBRaw = [];
+  let countB = 0;
+  if (bestPairNights.length >= 4 && pairNightCount >= 2) {
+    const ref = bestPairNights[0];
+    const mjd0 = ref.mjd;
+    const dtYrB = (bestPairNights[bestPairNights.length - 1].mjd - mjd0) / DAYS_PER_YR;
+    const centerSky = wcsPixelToSky(ref.header, ref.nx / 2, ref.ny / 2);
+    const dGridB = [30, 38, 48, 62, 80, 105];
+    for (const D of dGridB) {
+      const vMax = 1.3 * ((2 * Math.PI) / Math.sqrt(D));
+      const nHalf = calcNHalf(D, dtYrB, 2.0);
+      const dv = vMax / nHalf;
+      for (let ie = -nHalf; ie <= nHalf; ie++) {
+        const vE = ie * dv;
+        for (let ino = -nHalf; ino <= nHalf; ino++) {
+          const vN = ino * dv;
+          if (Math.hypot(vE, vN) > vMax * 1.08) continue;
+          countB++;
+          const shifts = bestPairNights.map((f) => {
+            const sky = predictSkyPosition(centerSky.ra, centerSky.dec, mjd0, D, vE, vN, f.mjd);
+            const px = wcsSkyToPixel(f.header, sky.ra, sky.dec);
+            return { dx: px.x - ref.nx / 2, dy: px.y - ref.ny / 2 };
+          });
+          const coarsePeaks = scanShiftsCoarse(bestPairNights, shifts, 6.3);
+          for (const p of coarsePeaks) {
+            const best = refineAndVet3D(bestPairNights, centerSky, mjd0, D, vE, vN, dv, p.x, p.y, 6.6);
+            if (best) {
+              const sky = wcsPixelToSky(ref.header, best.v.x, best.v.y);
+              const cand = {
+                scan: "SCAN_B_KBO",
+                classGuess: "KBO / KUIPER BELT (30-120 AU)",
+                distAU: D,
+                vEastAuYr: Number(best.vE.toFixed(3)),
+                vNorthAuYr: Number(best.vN.toFixed(3)),
+                ra: Number(sky.ra.toFixed(6)),
+                dec: Number(sky.dec.toFixed(6)),
+                mjdRef: Number(mjd0.toFixed(6)),
+                ...best.v,
+              };
+              scanBRaw.push({ ...cand, skybot: crossMatchSkyBoT(cand, manifest.skybot) });
+            }
+          }
+        }
+      }
+    }
+  } else {
+    console.log("   Skipped Scan B: requires >= 2 distinct nights within 2.5 days.");
+  }
+  const scanBCands = dedupeCandidates(scanBRaw, 16);
+  console.log(`   Scan B tested ${countB} PSF-matched 3D orbits -> ${scanBCands.length} vetted moving detections!`);
+  scanBCands.forEach((c, i) => {
+    const tag = c.skybot.status === "KNOWN_MPC" ? `KNOWN: ${c.skybot.match.name}` : "*** POTENTIALLY UNKNOWN ***";
+    console.log(`     [B-${i + 1}] ${tag} | D~${c.distAU} AU | RA=${c.ra}, Dec=${c.dec} | SNR=${c.snr}s (LOO=${c.looSnr}s) | rms=${c.rmsOffsetPx}px | r~${c.approxRmag} | perFrame=${JSON.stringify(c.perFrame)}`);
+  });
+
+  // =========================================================================
+  // SCAN C: EXTREME TNOs, DWARF PLANETS & PLANET NINE (130-750 AU) — REQUIRES >= 3 DISTINCT NIGHTS (v3)!
+  // =========================================================================
+  const allNightCount = new Set(frames.map((f) => Math.floor(f.mjd - 0.72))).size;
+  console.log(`\n4) SCAN C — Extreme TNOs / Dwarf Planets / Planet Nine (130-750 AU) across ${allNightCount} nights (${frames.length} frames)...`);
+  const scanCRaw = [];
+  let countC = 0;
+  if (frames.length >= 5 && allNightCount >= 3) {
+    const ref = frames[0];
+    const mjd0 = ref.mjd;
+    const dtYrC = (frames[frames.length - 1].mjd - mjd0) / DAYS_PER_YR;
+    const centerSky = wcsPixelToSky(ref.header, ref.nx / 2, ref.ny / 2);
+    const dGridC = [130, 175, 240, 340, 480, 700];
+    for (const D of dGridC) {
+      const vMax = 1.3 * ((2 * Math.PI) / Math.sqrt(D));
+      const nHalf = calcNHalf(D, dtYrC, 2.0);
+      const dv = vMax / nHalf;
+      for (let ie = -nHalf; ie <= nHalf; ie++) {
+        const vE = ie * dv;
+        for (let ino = -nHalf; ino <= nHalf; ino++) {
+          const vN = ino * dv;
+          if (Math.hypot(vE, vN) > vMax * 1.08) continue;
+          countC++;
+          const shifts = frames.map((f) => {
+            const sky = predictSkyPosition(centerSky.ra, centerSky.dec, mjd0, D, vE, vN, f.mjd);
+            const px = wcsSkyToPixel(f.header, sky.ra, sky.dec);
+            return { dx: px.x - ref.nx / 2, dy: px.y - ref.ny / 2 };
+          });
+          const coarsePeaks = scanShiftsCoarse(frames, shifts, 6.4);
+          for (const p of coarsePeaks) {
+            const best = refineAndVet3D(frames, centerSky, mjd0, D, vE, vN, dv, p.x, p.y, 6.8, true);
+            if (best) {
+              const sky = wcsPixelToSky(ref.header, best.v.x, best.v.y);
+              const cand = {
+                scan: "SCAN_C_EXTREME_TNO_P9",
+                classGuess: D < 250 ? "EXTREME TNO / DWARF PLANET (130-250 AU)" : "PLANET NINE CANDIDATE (>=250 AU)",
+                distAU: D,
+                vEastAuYr: Number(best.vE.toFixed(3)),
+                vNorthAuYr: Number(best.vN.toFixed(3)),
+                ra: Number(sky.ra.toFixed(6)),
+                dec: Number(sky.dec.toFixed(6)),
+                mjdRef: Number(mjd0.toFixed(6)),
+                ...best.v,
+              };
+              scanCRaw.push({ ...cand, skybot: crossMatchSkyBoT(cand, manifest.skybot) });
+            }
+          }
+        }
+      }
+    }
+  } else {
+    console.log("   Skipped Scan C: requires >= 3 distinct observing nights to prevent under-constrained 2-night linkages.");
+  }
+  const scanCCands = dedupeCandidates(scanCRaw, 16);
+  console.log(`   Scan C tested ${countC} PSF-matched 3D orbits -> ${scanCCands.length} vetted moving detections!`);
+  scanCCands.forEach((c, i) => {
+    const tag = c.skybot.status === "KNOWN_MPC" ? `KNOWN: ${c.skybot.match.name}` : "*** POTENTIALLY UNKNOWN ***";
+    console.log(`     [C-${i + 1}] ${tag} | D~${c.distAU} AU | RA=${c.ra}, Dec=${c.dec} | SNR=${c.snr}s (LOO=${c.looSnr}s) | rms=${c.rmsOffsetPx}px | r~${c.approxRmag} | perFrame=${JSON.stringify(c.perFrame)}`);
+  });
+
+  // Bonus Check: Also verify known SkyBoT object 2010 RZ131 on Night 1 (2011-11-25, 2 frames 21 min apart) as a live astrometric sanity check!
+  console.log("\n5) Bonus Live Sanity Check: Probing SkyBoT known asteroids inside our 4'x4' box...");
+  const skybotChecks = [];
+  for (const night of manifest.skybot || []) {
+    const nightFrames = frames.filter((f) => Math.floor(f.mjd - 0.72) === Math.floor(night.mjd - 0.72));
+    for (const obj of night.objects || []) {
+      const cosDec = Math.cos(obj.decDeg * DEG);
+      const snrs = nightFrames.map((f) => {
+        const dtHr = (f.mjd - night.mjd) * 24;
+        const ra = obj.raDeg + (obj.dRaArcsecHr * dtHr) / (3600 * cosDec);
+        const dec = obj.decDeg + (obj.dDecArcsecHr * dtHr) / 3600;
+        const px = wcsSkyToPixel(f.header, ra, dec);
+        if (px.x < 4 || px.x >= f.nx - 4 || px.y < 4 || px.y >= f.ny - 4) return null;
+        // Local peak within +-3 px
+        let best = -Infinity;
+        for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
+          const val = sampleBilinear(f.mf, f.nx, f.ny, px.x + dx, px.y + dy);
+          if (Number.isFinite(val) && val > best) best = val;
+        }
+        return Number.isFinite(best) ? Number(best.toFixed(2)) : null;
+      });
+      if (snrs.some((v) => v != null)) {
+        skybotChecks.push({ name: obj.name, objClass: obj.objClass, vMag: obj.vMag, helioDistAU: obj.helioDistAU, snrs });
+        console.log(`   SkyBoT in-frame body: ${obj.name.padEnd(12)} (${obj.objClass}, V=${obj.vMag}, ${obj.helioDistAU?.toFixed(2)} AU) -> PS1 single-frame SNRs = ${JSON.stringify(snrs)}`);
+      }
+    }
+  }
+
+  const elapsedSec = ((Date.now() - tStart) / 1000).toFixed(1);
+  console.log(`\n=== WILD SCAN COMPLETE in ${elapsedSec}s! Total vetted blind detections: A=${scanACands.length}, B=${scanBCands.length}, C=${scanCCands.length} ===`);
+
+  const summary = {
+    generatedAt: new Date().toISOString(),
+    field: manifest.target,
+    elapsedSeconds: Number(elapsedSec),
+    framesUsed: frames.length,
+    gaiaStarsMasked: gaiaStars.length,
+    ghostsRejectedA,
+    nightADither,
+    orbitsTested: { scanA: countA, scanB: countB, scanC: countC, total: countA + countB + countC },
+    skybotTotalInCone: (manifest.skybot || []).reduce((a, n) => a + (n.count || 0), 0),
+    skybotInFrameChecks: skybotChecks,
+    detections: { scanA_fast: scanACands, scanB_kbo: scanBCands, scanC_extreme_p9: scanCCands },
+  };
+  const defaultName = `wild_scan_RA${manifest.target.ra.toFixed(3)}_Dec${manifest.target.dec.toFixed(3)}.json`;
+  fs.writeFileSync(path.join(OUT_DIR, OUT_FILE || defaultName), JSON.stringify(summary, null, 2));
+}
+
+main();

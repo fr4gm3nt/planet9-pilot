@@ -1,0 +1,29 @@
+# Downloaded astronomical datasets (reproducible via npm run fetch:gaia / fetch:ps1 / scan:decam-v5)
+data/
+data_*/
+
+# Heavy FITS cutouts & temporary files
+*.fits
+*.fits.fz
+*.log
+*.tmp
+
+# Dependencies & OS / editor artifacts
+node_modules/
+.DS_Store
+Thumbs.db
+.env
+TODO.md
+
+# Ignore per-campaign generated outputs; keep only flagship README reports & discovery watchlist
+results/*
+!results/survey_ledger.svg
+!results/survey_ledger.json
+!results/rubin_v61_xmmlss_mega_rubin_board.svg
+!results/rubin_v61_xmmlss_mega_rubin_catalog.json
+!results/rubin_v61_cosmos_mega_rubin_board.svg
+!results/rubin_v61_cosmos_mega_rubin_catalog.json
+!results/uncataloged_sso_watchlist.md
+!results/uncataloged_sso_watchlist.json
+!results/feasibility_report.svg
+!results/step1_blind_scanner_report.svg
