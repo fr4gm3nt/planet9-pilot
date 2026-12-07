@@ -1,22 +1,22 @@
 {
-  "generatedAt": "2026-12-06T20:21:45.243Z",
+  "generatedAt": "2026-12-07T07:37:34.323Z",
   "totals": {
-    "campaigns": 44,
-    "activeTileRuns": 326,
-    "uniqueTilesTotal": 317,
+    "campaigns": 51,
+    "activeTileRuns": 460,
+    "uniqueTilesTotal": 451,
     "uniqueTilesPS1": 53,
-    "uniqueTilesDECam": 264,
-    "uniqueAreaDeg2": 86.8782,
+    "uniqueTilesDECam": 398,
+    "uniqueAreaDeg2": 120.4689,
     "uniqueAreaPS1": 0.2182,
-    "uniqueAreaDECam": 1.087,
-    "uniqueAreaRubin": 85.573,
-    "rubinFields": 8,
-    "rubinAlertsScanned": 1206748,
-    "rubinCleanOrphans": 41119,
-    "totalOrbitsTested": 1433901,
-    "cleanEngineOrbits": 1240770,
+    "uniqueAreaDECam": 1.6387,
+    "uniqueAreaRubin": 118.612,
+    "rubinFields": 11,
+    "rubinAlertsScanned": 1558834,
+    "rubinCleanOrphans": 45719,
+    "totalOrbitsTested": 1958953,
+    "cleanEngineOrbits": 1765822,
     "cleanEngineConfirmedFalseAlarms": 0,
-    "uniqueSkyBoTBodies": 1039,
+    "uniqueSkyBoTBodies": 1158,
     "skybotKBOs": [
       {
         "name": "1999 RA216",
@@ -52,6 +52,20 @@
         "vMag": 22.7,
         "helioDistAU": 32.58693225213,
         "campaign": "decam_v4_vr300_ra219p24"
+      },
+      {
+        "name": "2015 TQ454",
+        "objClass": "KBO>Resonant>9:4",
+        "vMag": 24,
+        "helioDistAU": 37.95378159372,
+        "campaign": "decam_v5_2025_cetuswest_hdu4_9"
+      },
+      {
+        "name": "2006 JG57",
+        "objClass": "Centaur",
+        "vMag": 24,
+        "helioDistAU": 13.81343625797,
+        "campaign": "decam_v5_2025_taurus_hdu16_21"
       },
       {
         "name": "2025 YC23",
@@ -619,6 +633,34 @@
       "vettingSummary": "Clean null (0 false alarms)"
     },
     {
+      "file": "decam_v5_2025_cetuswest_hdu4_9_catalog.json",
+      "prefix": "decam_v5_2025_cetuswest_hdu4_9",
+      "survey": "DECam 4m",
+      "version": "v5 (2025-26)",
+      "isDECam": true,
+      "isRubin": false,
+      "generatedAt": "2026-12-06T21:16:18.947Z",
+      "center": {
+        "ra": 34.32415,
+        "dec": -4.24397
+      },
+      "ecliptic": {
+        "lambda": 30.57,
+        "beta": -16.95
+      },
+      "galactic": {
+        "l": 168.53,
+        "b": -59.29
+      },
+      "tilesCompleted": 48,
+      "activeTiles": 46,
+      "orbitsTested": 152812,
+      "skybotObjects": 98,
+      "rawBlindDetections": 0,
+      "followup": null,
+      "vettingSummary": "Clean null (0 false alarms)"
+    },
+    {
       "file": "decam_v5_2025_leovirgo300s_6ccd_ra168p68_catalog.json",
       "prefix": "decam_v5_2025_leovirgo300s_6ccd_ra168p68",
       "survey": "DECam 4m",
@@ -673,6 +715,62 @@
       "rawBlindDetections": 0,
       "followup": null,
       "vettingSummary": "Clean null (0 false alarms)"
+    },
+    {
+      "file": "decam_v5_2025_taurus_hdu10_15_catalog.json",
+      "prefix": "decam_v5_2025_taurus_hdu10_15",
+      "survey": "DECam 4m",
+      "version": "v5 (2025-26)",
+      "isDECam": true,
+      "isRubin": false,
+      "generatedAt": "2026-12-06T21:34:34.101Z",
+      "center": {
+        "ra": 65.06986,
+        "dec": 8.22503
+      },
+      "ecliptic": {
+        "lambda": 64.64,
+        "beta": -13.05
+      },
+      "galactic": {
+        "l": 185.62,
+        "b": -28.33
+      },
+      "tilesCompleted": 48,
+      "activeTiles": 43,
+      "orbitsTested": 181890,
+      "skybotObjects": 147,
+      "rawBlindDetections": 3,
+      "followup": null,
+      "vettingSummary": "Audited on raw FITS: 0 real (neg. LS-DR10 sub / unmasked S15)"
+    },
+    {
+      "file": "decam_v5_2025_taurus_hdu16_21_catalog.json",
+      "prefix": "decam_v5_2025_taurus_hdu16_21",
+      "survey": "DECam 4m",
+      "version": "v5 (2025-26)",
+      "isDECam": true,
+      "isRubin": false,
+      "generatedAt": "2026-12-06T21:32:22.318Z",
+      "center": {
+        "ra": 65.14839,
+        "dec": 8.06051
+      },
+      "ecliptic": {
+        "lambda": 64.69,
+        "beta": -13.22
+      },
+      "galactic": {
+        "l": 185.82,
+        "b": -28.36
+      },
+      "tilesCompleted": 48,
+      "activeTiles": 45,
+      "orbitsTested": 190350,
+      "skybotObjects": 147,
+      "rawBlindDetections": 1,
+      "followup": null,
+      "vettingSummary": "Audited: 0 real (unmasked Gaia-timeout S8 tile)"
     },
     {
       "file": "decam_v5_2025_taurus_ra65p08_catalog.json",
@@ -976,6 +1074,38 @@
       "vettingSummary": "1× DIFFRACTION SPIKE OR STREAK"
     },
     {
+      "file": "rubin_v61_aquarius328_mega_rubin_catalog.json",
+      "prefix": "rubin_v61_aquarius328_mega",
+      "survey": "Vera Rubin 8.4m",
+      "version": "v6.1 (HelioLinC)",
+      "isDECam": false,
+      "isRubin": true,
+      "generatedAt": "2026-12-07T07:36:21.625Z",
+      "center": {
+        "ra": 328,
+        "dec": -16
+      },
+      "ecliptic": {
+        "lambda": 324.71,
+        "beta": -2.88
+      },
+      "galactic": {
+        "l": 38.44,
+        "b": -47.06
+      },
+      "areaDeg2": 11.013,
+      "rubinAlerts": 19186,
+      "rubinOrphans": 1017,
+      "rubinNights": 5,
+      "tilesCompleted": 19,
+      "activeTiles": 19,
+      "orbitsTested": 6,
+      "skybotObjects": 0,
+      "rawBlindDetections": 0,
+      "followup": null,
+      "vettingSummary": "Clean null (0 false alarms)"
+    },
+    {
       "file": "rubin_v61_aquarius332_mega_rubin_catalog.json",
       "prefix": "rubin_v61_aquarius332_mega",
       "survey": "Vera Rubin 8.4m",
@@ -1002,6 +1132,38 @@
       "tilesCompleted": 19,
       "activeTiles": 19,
       "orbitsTested": 964,
+      "skybotObjects": 0,
+      "rawBlindDetections": 0,
+      "followup": null,
+      "vettingSummary": "Clean null (0 false alarms)"
+    },
+    {
+      "file": "rubin_v61_aquarius336_mega_rubin_catalog.json",
+      "prefix": "rubin_v61_aquarius336_mega",
+      "survey": "Vera Rubin 8.4m",
+      "version": "v6.1 (HelioLinC)",
+      "isDECam": false,
+      "isRubin": true,
+      "generatedAt": "2026-12-07T07:36:12.703Z",
+      "center": {
+        "ra": 336,
+        "dec": -15
+      },
+      "ecliptic": {
+        "lambda": 332.29,
+        "beta": -4.66
+      },
+      "galactic": {
+        "l": 44.83,
+        "b": -53.69
+      },
+      "areaDeg2": 11.013,
+      "rubinAlerts": 21543,
+      "rubinOrphans": 1180,
+      "rubinNights": 4,
+      "tilesCompleted": 19,
+      "activeTiles": 19,
+      "orbitsTested": 77,
       "skybotObjects": 0,
       "rawBlindDetections": 0,
       "followup": null,
@@ -1136,6 +1298,38 @@
       "vettingSummary": "Clean null (0 false alarms)"
     },
     {
+      "file": "rubin_v61_edfsb_mega_rubin_catalog.json",
+      "prefix": "rubin_v61_edfsb_mega",
+      "survey": "Vera Rubin 8.4m",
+      "version": "v6.1 (HelioLinC)",
+      "isDECam": false,
+      "isRubin": true,
+      "generatedAt": "2026-12-07T07:37:02.868Z",
+      "center": {
+        "ra": 63.6,
+        "dec": -47.6
+      },
+      "ecliptic": {
+        "lambda": 40.98,
+        "beta": -66.6
+      },
+      "galactic": {
+        "l": 254.48,
+        "b": -45.77
+      },
+      "areaDeg2": 11.013,
+      "rubinAlerts": 311357,
+      "rubinOrphans": 2403,
+      "rubinNights": 65,
+      "tilesCompleted": 19,
+      "activeTiles": 19,
+      "orbitsTested": 1577,
+      "skybotObjects": 0,
+      "rawBlindDetections": 0,
+      "followup": null,
+      "vettingSummary": "Clean null (0 false alarms)"
+    },
+    {
       "file": "rubin_v61_elaiss1_mega_rubin_catalog.json",
       "prefix": "rubin_v61_elaiss1_mega",
       "survey": "Vera Rubin 8.4m",
@@ -1162,6 +1356,38 @@
       "tilesCompleted": 19,
       "activeTiles": 19,
       "orbitsTested": 4572,
+      "skybotObjects": 0,
+      "rawBlindDetections": 0,
+      "followup": null,
+      "vettingSummary": "Clean null (0 false alarms)"
+    },
+    {
+      "file": "rubin_v61_virgo189_mega_rubin_catalog.json",
+      "prefix": "rubin_v61_virgo189_mega",
+      "survey": "Vera Rubin 8.4m",
+      "version": "v6.1 (HelioLinC)",
+      "isDECam": false,
+      "isRubin": true,
+      "generatedAt": "2026-12-07T07:35:53.539Z",
+      "center": {
+        "ra": 189.5,
+        "dec": 9
+      },
+      "ecliptic": {
+        "lambda": 185.12,
+        "beta": 12.03
+      },
+      "galactic": {
+        "l": 292.37,
+        "b": 71.6
+      },
+      "areaDeg2": 5.655,
+      "rubinAlerts": 7631,
+      "rubinOrphans": 13,
+      "rubinNights": 2,
+      "tilesCompleted": 19,
+      "activeTiles": 10,
+      "orbitsTested": 0,
       "skybotObjects": 0,
       "rawBlindDetections": 0,
       "followup": null,

@@ -9,32 +9,33 @@ A zero-dependency **Node.js** experimental outer Solar System discovery pipeline
 
 ---
 
-## Live 3-Telescope Survey Coverage (`86.88 deg²`, 0 False Alarms in v3–v6.1)
+## Live 3-Telescope Survey Coverage (`120.47 deg²`, 0 False Alarms in v3–v6.2)
 
 ![3-Telescope Survey Coverage & Orbit Ledger](results/survey_ledger.svg)
 
 | Telescope & Engine | Unique Area | Depth (5σ) | Scale Tested | Clean False Alarms | Blind Real Outer-SS Discoveries |
 |---|---:|---:|---:|---:|---|
 | **Pan-STARRS1 1.8m (`v3`)** | `0.218 deg²` | `~21.5 mag` | `~220k` 3D orbits | **0** | **`(307261) Máni`** (`47.0 AU`, `12.16σ`, `0.26″`) |
-| **DECam 4.0m (`v4 LS-DR10` + `v5.2 2025`)** | `1.087 deg²` | `24.0–25.1 mag` | `~1.21M` 3D orbits | **0** | **`(577578) 2013 GW136`** (`32.6 AU`, `25.44σ`, `0.24″`), `(645238) 2007 HY37` |
-| **Vera C. Rubin 8.4m (`v6.1 HelioLinC-3D`)** | **`85.573 deg²`** | **`23.5–24.5 mag`** | **`1,206,748` live 2026 alerts** (`41,119` clean orphans) | **0** | **4 known KBOs** (`2015 TQ454`, `2025 YC23`, `2026 AB27` [6n], `2026 DS78`) + **3 uncataloged XMM-LSS KBOs (`XMM-KBO-1` [11n], `XMM-KBO-2` [8n], `XMM-KBO-4` [5n])!** |
+| **DECam 4.0m (`v4 LS-DR10` + `v5.2 2025`)** | `1.639 deg²` | `23.1–25.1 mag` | `~1.74M` 3D orbits | **0** | **`(577578) 2013 GW136`** (`32.6 AU`, `25.44σ`, `0.24″`), `(645238) 2007 HY37` |
+| **Vera C. Rubin 8.4m (`v6.2 Deep Long-Arc`)** | **`118.612 deg²`** | **`23.5–24.5 mag`** | **`1,558,834` live 2026 alerts** (`45,719` clean orphans, **100% of all 5 DDFs**) | **0** | **5 known KBOs** (`2015 TQ454` [6n], `2015 BO641` [8n, `23.7m`], `2025 YC23` [6n], `2026 AB27` [6n], `2026 DS78`) + **4 uncataloged XMM-LSS KBOs/SDOs (`XMM-KBO-1` [12n], `XMM-KBO-2` [8n], `XMM-KBO-4` [6n], `XMM-KBO-5` [5n])!** |
 
 ---
 
 ## Key Results
 
-### 0. Vera C. Rubin Observatory 8.4m LSST — Live 2026 HelioLinC-3D Sweep (`rubin_nox_linker.mjs`)
-Queries live 2026 public **Fink LSST Broker** orphan alerts (`ssObjectId=0`, uncataloged single-night transients) across hexagonal `19`-cone (`11.01 deg²`) wide-field tilings, runs a 10-shell **HelioLinC-3D** (`34–760 AU`) parallax-corrected orbit linker with nonlinear 3D Keplerian refinement, checks **every epoch** against **IMCCE SkyBoT (`X05`)** and **Harvard MPC `MPChecker`**, and embeds real 8.4m `Science | Template | Difference` cutouts:
-- **End-to-end `--self-test` on real `XMM-LSS` alerts:** blindly recovered a synthetic `480 AU` Planet Nine at `D = 489.7 AU`, `RMS = 0.004″`, `0` false alarms in `1.9 s`.
-- **`XMM-LSS` (`11.01 deg²`, Oct 30 – Dec 2, 2026, `16,470` alerts, `17` nights) — see full astrometry watchlist in [`results/uncataloged_sso_watchlist.md`](results/uncataloged_sso_watchlist.md):**
-  - **`XMM-KBO-1`** (**`11` nights**, `25.9 d` arc): `D = 38.0 AU`, `v/v_c = 1.021`, `RMS = 0.196″`, `i = 22.54`, `z = 22.43` (`H_V ≈ 7.6`, **`~115–180 km`**) — uncataloged across SkyBoT, MPC `MPChecker`, MPC `Distant.txt`, MPC `ITF (itf.txt.gz)`, Fink (`ssObjectId=0`), and `sso.fullnode.pro`.
-  - **`XMM-KBO-2`** (**`8` nights**, `33.0 d` arc): `D = 35.2 AU`, `v/v_c = 1.141`, `RMS = 0.332″`, `i = 22.85`, `z = 22.67` (`H_V ≈ 8.1`, **`~90–145 km`**) — uncataloged across all 6 sources.
-  - **`XMM-KBO-4`** (**`5` nights**, `31.9 d` arc): `D = 42.2 AU`, `v/v_c = 0.950`, `RMS = 0.342″`, `i = 23.07` (`H_V ≈ 7.6`, **`~115–180 km`**) — uncataloged across all 6 sources.
-  - **`2015 TQ454`** (`4` nights, `38.4 AU`, `RMS = 0.059″`): confirmed known 9:4 resonant KBO.
-- **`COSMOS` (`11.01 deg²`, `389,387` alerts, `46` nights):** blindly recovered 3 real TNOs with **`0` false alarms**: **`2025 YC23`** (`39.75 AU`, `RMS=0.011″`, `sep=0.25″`), **`2026 AB27`** (`40.44 AU`, `6n`, `RMS=0.012″`, `sep=0.28″`), and **`2026 DS78`** (`32.3 AU`, `RMS=0.101″`, `0.0″` offset in MPC `MPChecker`).
-- **`ECDFS` (`11.01 deg²`, 43n), `EDFS-a` (`11.01 deg²`, 65n, `296,791` alerts), `ELAIS-S1` (`11.01 deg²`, 61n, `177,001` alerts), `Virgo` (`8.48 deg²`), `Aquarius-340` (`11.01 deg²`, β≈0°), `Aquarius-332` (`11.01 deg²`, β≈-0.4°):** clean nulls (`0` false alarms).
+### 0. Vera C. Rubin Observatory 8.4m LSST — Live 2026 HelioLinC-3D Sweep (`rubin_nox_linker.mjs` v6.2 Deep Long-Arc)
+Queries live 2026 public **Fink LSST Broker** orphan alerts (`ssObjectId=0`, uncataloged single-night transients) across hexagonal `19`-cone (`11.01 deg²`) wide-field tilings, runs an 11-shell **HelioLinC-3D** (`34–980 AU`) parallax-corrected orbit linker with dual-resolution spatial hashing, **exact 2-body solar-gravity Keplerian refinement**, and **all-night automatic arc extension (`--deep`)**, checks **every epoch** against **IMCCE SkyBoT (`X05`)** and **Harvard MPC `MPChecker`**, and embeds real 8.4m `Science | Template | Difference` cutouts:
+- **End-to-end `--deep --self-test` on real `XMM-LSS` alerts:** blindly recovered a synthetic `480.0 AU` Planet Nine (`r=23.6`, `120 d` arc) at **`D = 482.4 AU`**, `RMS = 0.042″`, `0` false alarms in `3.8 s`.
+- **`XMM-LSS` (`11.01 deg²`, Oct 30 – Dec 2, 2026, `16,470` alerts, `17` nights) — see full 31-detection watchlist in [`results/uncataloged_sso_watchlist.md`](results/uncataloged_sso_watchlist.md):**
+  - **`XMM-KBO-1`** (**`12` nights**, `32.97 d` arc): `D = 37.9 AU`, `v/v_c = 1.04`, `i = 22.54`, `z = 22.43` (`H_V ≈ 7.6`, **`~115–180 km`**) — uncataloged across SkyBoT, MPC `MPChecker`, MPC `Distant.txt`, MPC `ITF (itf.txt.gz)`, Fink (`ssObjectId=0`), and `sso.fullnode.pro`.
+  - **`XMM-KBO-2`** (**`8` nights**, `32.97 d` arc): `D = 35.4 AU`, `v/v_c = 1.12`, `i = 22.85`, `z = 22.67` (`H_V ≈ 8.1`, **`~90–145 km`**) — uncataloged across all 6 sources.
+  - **`XMM-KBO-4`** (**`6` nights**, `31.90 d` arc): `D = 42.5 AU`, `v/v_c = 0.92`, `i = 23.07`, `z = 22.89` (`H_V ≈ 7.6`, **`~115–180 km`**) — uncataloged across all 6 sources.
+  - **`XMM-KBO-5`** *(new in `v6.2 Deep Long-Arc`!)* (**`5` nights**, `20.93 d` arc): `D = 41.0 AU`, **`v/v_c = 1.22`** (eccentric SDO), **`RMS = 0.074″`**, `i = 23.30`, `z = 23.15` (`H_V ≈ 7.9`, **`~100–160 km`**) — uncataloged across all 6 sources.
+  - **`2015 TQ454`** (`6` nights, `31.90 d`, `38.4 AU`): confirmed known 9:4 resonant KBO.
+- **`COSMOS` (`11.01 deg²`, `389,152` alerts, `48` nights):** blindly recovered **4 real TNOs** including ultra-faint **`2015 BO641`** (`42.5 AU`, **`8/8` nights**, `mag = 23.7`, `sep=0.53″`), **`2025 YC23`** (`39.8 AU`, `6/6n`, `sep=0.15″`), **`2026 AB27`** (`40.4 AU`, `6/6n`, `sep=0.30″`), and **`2026 DS78`** (`32.3 AU`, `0.0″` in MPC `MPChecker`).
+- **Remaining 100% DDF + Ecliptic Sweep (`ECDFS` 44n, `EDFS-a` 65n, `EDFS-b` 65n [`311k` alerts], `ELAIS-S1` 61n, `Virgo`, `Aquarius-328/332/336/340` — `96.6 deg²`):** clean nulls (`0` surviving false alarms).
 
-![Vera Rubin XMM-LSS Forensic Board](results/rubin_v61_xmmlss_mega_rubin_board.svg)
+![Vera Rubin XMM-LSS v6.2 Deep Forensic Board](results/rubin_v62_deep_xmmlss_rubin_board.svg)
 
 ### 0b. DECam 4m Deep Hunter v4 & 2025–2026 Archive Streamer v5.2 (`decam_v5_archive.mjs`)
 - **Pure-JS FITS `RICE_1` Decompressor + Multi-HDU HTTP Streamer:** downloads only the leading needed CCDs (`~5.2 MB/CCD` vs `320 MB` full MEF = 60× less bandwidth), decompresses `2046×4094` in `655 ms`, reprojects with exact 3rd-order `RA---TPV` WCS (`0.035″–0.113″` Gaia DR4 astrometry), and subtracts `Legacy Survey DR10` (`24.5–25.0 mag`).

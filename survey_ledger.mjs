@@ -421,6 +421,8 @@ function main() {
     if (meta.version === "v1") vettingSummary = "4 known MPC recovered (incl. 2010 VT164, 2015 RU325); v1 baseline";
     else if (meta.prefix === "decam_v4_nox_orion_ra77p69") vettingSummary = "Audited: Orion diffuse knot N1 (empty N2-4), 0 real";
     else if (meta.prefix === "decam_v5_2025_leovirgo300s_6ccd_ra168p68") vettingSummary = "Audited: UTC-midnight split on 1700-2577σ star wings (fixed!)";
+    else if (meta.prefix === "decam_v5_2025_taurus_hdu10_15") vettingSummary = "Audited on raw FITS: 0 real (neg. LS-DR10 sub / unmasked S15)";
+    else if (meta.prefix === "decam_v5_2025_taurus_hdu16_21") vettingSummary = "Audited: 0 real (unmasked Gaia-timeout S8 tile)";
     else if (fu) {
       const parts = Object.entries(fu.counts).map(([k, v]) => `${v}× ${k.replace(/_/g, " ")}`);
       vettingSummary = parts.join(", ");

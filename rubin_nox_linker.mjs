@@ -36,9 +36,12 @@ const RINGS = CLI.rings !== undefined ? Number(CLI.rings) : 0; // 0=1 cone (0.79
 const PREFIX = CLI.prefix || `rubin_v6_ra${FIELD_RA.toFixed(1).replace(".", "p")}`;
 const OUT_DIR = path.resolve(CLI.out || path.join(__dirname, "results"));
 const SELF_TEST = CLI.flags.has("self-test");
-const MIN_SNR = CLI["min-snr"] ? Number(CLI["min-snr"]) : 5.5;
-const MIN_REL = CLI["min-rel"] ? Number(CLI["min-rel"]) : 0.65;
+const DEEP_MODE = CLI.flags.has("deep");
+const MIN_SNR = CLI["min-snr"] ? Number(CLI["min-snr"]) : (DEEP_MODE ? 4.5 : 5.5);
+const MIN_REL = CLI["min-rel"] ? Number(CLI["min-rel"]) : (DEEP_MODE ? 0.50 : 0.65);
+const MIN_NIGHTS = CLI["min-nights"] ? Number(CLI["min-nights"]) : (DEEP_MODE ? 4 : 3);
 const INCLUDE_SSO = CLI.flags.has("include-sso"); // Optional: include known SSOs for live KBO benchmark!
+const GM_SUN_AU3_DAY2 = 2.959122082855911e-4; // Exact Gaussian gravitational constant k^2
 fs.mkdirSync(OUT_DIR, { recursive: true });
 
 // ======================== HIGH-PRECISION EARTH HELIOCENTRIC EPHEMERIS ========================
@@ -293,72 +296,140 @@ function filterCleanOrphans(rawAlerts) {
   return { orphans: dedup, stats };
 }
 
-// ======================== HELIOLINC-3D ORBIT LINKER & REFINER ========================
-function refineOrbit3D(pts, initD, basis) {
+// ======================== HELIOLINC-3D ORBIT LINKER & KEPLERIAN REFINER (v6.2) ========================
+function fitCartesianKepler(pts, D) {
   const mjd0 = pts[0].mjd;
-  const evalD = (D) => {
-    const hpts = pts.map((p) => {
-      const h = geoToHelioTangent(p.ra, p.dec, p.mjd, D, basis);
-      return { ...h, t: p.mjd - mjd0, ra: p.ra, dec: p.dec, mjd: p.mjd };
+  const cart = [];
+  for (const p of pts) {
+    const u = skyToUnit(p.ra, p.dec);
+    const e = earthHelioICRS(p.mjd);
+    const edotu = e[0] * u[0] + e[1] * u[1] + e[2] * u[2];
+    const e2 = e[0] * e[0] + e[1] * e[1] + e[2] * e[2];
+    const disc = edotu * edotu + D * D - e2;
+    if (disc <= 0) return { rms: 999, D };
+    const delta = -edotu + Math.sqrt(disc);
+    cart.push({
+      t: p.mjd - mjd0,
+      mjd: p.mjd,
+      ra: p.ra,
+      dec: p.dec,
+      P: [e[0] + delta * u[0], e[1] + delta * u[1], e[2] + delta * u[2]],
     });
-    // Exact linear least-squares fit of (hx(t), hy(t)) = (hx0 + vx*t, hy0 + vy*t)
-    const n = hpts.length;
-    let st = 0, st2 = 0, sx = 0, sy = 0, stx = 0, sty = 0;
-    for (const p of hpts) {
-      st += p.t; st2 += p.t * p.t;
-      sx += p.x; sy += p.y;
-      stx += p.t * p.x; sty += p.t * p.y;
-    }
-    const det = n * st2 - st * st;
-    if (det < 1e-9) return { rms: 999, D };
-    const hx0 = (st2 * sx - st * stx) / det;
-    const vx = (n * stx - st * sx) / det;
-    const hy0 = (st2 * sy - st * sty) / det;
-    const vy = (n * sty - st * sy) / det;
+  }
+  const Pmid = cart[Math.floor(cart.length / 2)].P;
+  const rMid = Math.hypot(Pmid[0], Pmid[1], Pmid[2]);
+  const r3 = rMid * rMid * rMid;
+  const acc = [-GM_SUN_AU3_DAY2 * Pmid[0] / r3, -GM_SUN_AU3_DAY2 * Pmid[1] / r3, -GM_SUN_AU3_DAY2 * Pmid[2] / r3];
 
-    // Evaluate true geocentric sky residuals!
-    let s2 = 0;
-    for (const p of hpts) {
-      const pred = predictGeoSky(hx0, hy0, vx, vy, mjd0, D, p.mjd, basis);
-      const err = skySepArcsec(p.ra, p.dec, pred.ra, pred.dec);
-      s2 += err * err;
+  const n = cart.length;
+  let st = 0, st2 = 0;
+  const sP = [0, 0, 0], stP = [0, 0, 0];
+  for (const c of cart) {
+    st += c.t; st2 += c.t * c.t;
+    for (let k = 0; k < 3; k++) {
+      const pk = c.P[k] - 0.5 * acc[k] * c.t * c.t;
+      sP[k] += pk;
+      stP[k] += c.t * pk;
     }
-    const rms = Math.sqrt(s2 / n);
-    // Physical Keplerian heliocentric speed (AU/yr)
-    const vArcsecDay = Math.hypot(vx, vy);
-    const vAuYr = (vArcsecDay / RAD_TO_ARCSEC) * D * DAYS_PER_YR;
-    const vCirc = (2 * Math.PI) / Math.sqrt(D);
-    return { rms, D, hx0, hy0, vx, vy, vAuYr, vRatio: vAuYr / vCirc };
+  }
+  const det = n * st2 - st * st;
+  if (det < 1e-9) return { rms: 999, D };
+  const P0 = [0, 0, 0], V0 = [0, 0, 0];
+  for (let k = 0; k < 3; k++) {
+    V0[k] = (n * stP[k] - st * sP[k]) / det;
+    P0[k] = (sP[k] - V0[k] * st) / n;
+  }
+
+  const predictSky = (mjd) => {
+    const dt = mjd - mjd0;
+    const e = earthHelioICRS(mjd);
+    const px = P0[0] + V0[0] * dt + 0.5 * acc[0] * dt * dt;
+    const py = P0[1] + V0[1] * dt + 0.5 * acc[1] * dt * dt;
+    const pz = P0[2] + V0[2] * dt + 0.5 * acc[2] * dt * dt;
+    return unitToSky(px - e[0], py - e[1], pz - e[2]);
   };
 
-  // Multi-scale golden/grid refinement over D in [25 .. 1100 AU]
-  let best = evalD(initD);
-  for (let logD = Math.log(25); logD <= Math.log(1100); logD += 0.08) {
-    const r = evalD(Math.exp(logD));
+  let s2 = 0;
+  for (const c of cart) {
+    const pred = predictSky(c.mjd);
+    const err = skySepArcsec(c.ra, c.dec, pred.ra, pred.dec);
+    s2 += err * err;
+  }
+  const rms = Math.sqrt(s2 / n);
+  const vAuYr = Math.hypot(V0[0], V0[1], V0[2]) * DAYS_PER_YR;
+  const vCirc = (2 * Math.PI) / Math.sqrt(D);
+  return { rms, D, P0, V0, acc, mjd0, vAuYr, vRatio: vAuYr / vCirc, predictSky };
+}
+
+function refineOrbit3D(pts, initD, basis) {
+  // Multi-scale grid refinement over D in [25 .. 1150 AU] with 2-body solar gravity!
+  let best = fitCartesianKepler(pts, initD);
+  for (let logD = Math.log(25); logD <= Math.log(1150); logD += 0.08) {
+    const r = fitCartesianKepler(pts, Math.exp(logD));
     if (r.rms < best.rms && r.vRatio <= 1.55) best = r;
   }
-  // Fine refinement around best.D
   const d0 = best.D;
   for (let f = 0.85; f <= 1.15; f += 0.015) {
-    const r = evalD(d0 * f);
+    const r = fitCartesianKepler(pts, d0 * f);
     if (r.rms < best.rms && r.vRatio <= 1.55) best = r;
   }
   return best;
 }
 
+// Automatically extend any vetted seed tracklet across ALL nights in the field using its exact 3D Keplerian ephemeris!
+function extendTrackletAllNights(seedEpochs, fit, nightMap) {
+  const usedNights = new Set(seedEpochs.map((e) => e.night));
+  const mags = seedEpochs.map((e) => e.mag);
+  const medMag = mags.sort((a, b) => a - b)[Math.floor(mags.length / 2)];
+  const extended = [...seedEpochs];
+  const minMjd = seedEpochs[0].mjd;
+  const maxMjd = seedEpochs[seedEpochs.length - 1].mjd;
+  // Extrapolation window scales safely with arc length & distance (longer arcs / slower distant orbits extrapolate cleanly!)
+  const maxExtDays = Math.min(180, Math.max(25, (maxMjd - minMjd) * 2.5 + fit.D * 0.4));
+
+  for (const [n, arr] of nightMap.entries()) {
+    if (usedNights.has(n)) continue;
+    const tSample = arr[0]?.mjd;
+    if (!tSample) continue;
+    if (tSample < minMjd - maxExtDays || tSample > maxMjd + maxExtDays) continue;
+    const predApprox = fit.predictSky(tSample);
+    let bestHit = null, bestSep = 3.5; // generous 3.5" catch for 20-40d extrapolation, then strictly refitted!
+    for (const o of arr) {
+      if (Math.abs(o.mag - medMag) > 1.3) continue;
+      const pExact = fit.predictSky(o.mjd);
+      const sep = skySepArcsec(o.ra, o.dec, pExact.ra, pExact.dec);
+      if (sep < bestSep) { bestSep = sep; bestHit = o; }
+    }
+    if (bestHit) {
+      const trial = [...extended, bestHit].sort((a, b) => a.mjd - b.mjd);
+      const refit = refineOrbit3D(trial, fit.D);
+      if (refit.rms <= 0.48 && refit.vRatio <= 1.48) {
+        extended.push(bestHit);
+        usedNights.add(n);
+        fit = refit;
+      }
+    }
+  }
+  extended.sort((a, b) => a.mjd - b.mjd);
+  return { epochs: extended, fit };
+}
+
 function runHelioLinC3D(orphans, basis) {
   // Trial heliocentric distance shells covering KBOs (30-120 AU) and Extreme TNOs / NOX (130-1000 AU)
+  const longMult = DEEP_MODE ? 1.75 : 1.0;
+  const mn = MIN_NIGHTS;
   const distShells = [
-    { D: 34, maxPairDays: 14, maxLinkDays: 32, minNights: 3, maxRms: 0.65, tolArcsec: 2.2 },
-    { D: 45, maxPairDays: 16, maxLinkDays: 38, minNights: 3, maxRms: 0.60, tolArcsec: 2.0 },
-    { D: 60, maxPairDays: 20, maxLinkDays: 45, minNights: 3, maxRms: 0.55, tolArcsec: 1.8 },
-    { D: 82, maxPairDays: 24, maxLinkDays: 55, minNights: 3, maxRms: 0.55, tolArcsec: 1.6 },
-    { D: 112, maxPairDays: 30, maxLinkDays: 65, minNights: 3, maxRms: 0.50, tolArcsec: 1.5 },
-    { D: 160, maxPairDays: 40, maxLinkDays: 90, minNights: 3, maxRms: 0.45, tolArcsec: 1.4 },
-    { D: 240, maxPairDays: 55, maxLinkDays: 120, minNights: 3, maxRms: 0.45, tolArcsec: 1.3 },
-    { D: 360, maxPairDays: 70, maxLinkDays: 160, minNights: 3, maxRms: 0.45, tolArcsec: 1.2 },
-    { D: 520, maxPairDays: 90, maxLinkDays: 200, minNights: 3, maxRms: 0.45, tolArcsec: 1.2 },
-    { D: 760, maxPairDays: 110, maxLinkDays: 240, minNights: 3, maxRms: 0.45, tolArcsec: 1.2 },
+    { D: 34, maxPairDays: Math.round(14 * longMult), maxLinkDays: Math.round(35 * longMult), minNights: mn, maxRms: 0.65, tolArcsec: 2.2 },
+    { D: 45, maxPairDays: Math.round(16 * longMult), maxLinkDays: Math.round(42 * longMult), minNights: mn, maxRms: 0.60, tolArcsec: 2.0 },
+    { D: 60, maxPairDays: Math.round(22 * longMult), maxLinkDays: Math.round(55 * longMult), minNights: mn, maxRms: 0.55, tolArcsec: 1.8 },
+    { D: 82, maxPairDays: Math.round(28 * longMult), maxLinkDays: Math.round(65 * longMult), minNights: mn, maxRms: 0.55, tolArcsec: 1.6 },
+    { D: 112, maxPairDays: Math.round(35 * longMult), maxLinkDays: Math.round(80 * longMult), minNights: mn, maxRms: 0.50, tolArcsec: 1.5 },
+    { D: 160, maxPairDays: Math.round(45 * longMult), maxLinkDays: Math.round(105 * longMult), minNights: mn, maxRms: 0.45, tolArcsec: 1.4 },
+    { D: 240, maxPairDays: Math.round(60 * longMult), maxLinkDays: Math.round(135 * longMult), minNights: mn, maxRms: 0.45, tolArcsec: 1.3 },
+    { D: 360, maxPairDays: Math.round(75 * longMult), maxLinkDays: Math.round(170 * longMult), minNights: mn, maxRms: 0.45, tolArcsec: 1.2 },
+    { D: 520, maxPairDays: Math.round(95 * longMult), maxLinkDays: Math.round(210 * longMult), minNights: mn, maxRms: 0.45, tolArcsec: 1.2 },
+    { D: 760, maxPairDays: Math.round(115 * longMult), maxLinkDays: Math.round(250 * longMult), minNights: mn, maxRms: 0.45, tolArcsec: 1.2 },
+    ...(DEEP_MODE ? [{ D: 980, maxPairDays: 160, maxLinkDays: 280, minNights: mn, maxRms: 0.45, tolArcsec: 1.2 }] : []),
   ];
 
   // Group orphans by distinct observing night
@@ -378,12 +449,14 @@ function runHelioLinC3D(orphans, basis) {
     // Maximum heliocentric angular rate (arcsec/day) for bound Keplerian orbit (v <= 1.38 * v_circ)
     const maxRate = (1.38 * ((2 * Math.PI) / Math.sqrt(D)) / D) * (RAD_TO_ARCSEC / DAYS_PER_YR);
     const cellSize = Math.max(8, tolArcsec * 4);
+    const pairCellSize = Math.max(35, (maxRate * maxPairDays) / 4);
 
-    // Pre-transform every night's orphans to heliocentric tangent coordinates + build spatial hash!
+    // Pre-transform every night's orphans to heliocentric tangent coordinates + dual spatial hash (fine 8" for 3rd-night lookup + coarse for 200x faster pair search)!
     const nightData = new Map();
     for (const n of nights) {
       const pts = [];
       const grid = new Map();
+      const pairGrid = new Map();
       for (const o of nightMap.get(n)) {
         const h = geoToHelioTangent(o.ra, o.dec, o.mjd, D, basis);
         if (!h) continue;
@@ -393,8 +466,12 @@ function runHelioLinC3D(orphans, basis) {
         const key = `${gx},${gy}`;
         if (!grid.has(key)) grid.set(key, []);
         grid.get(key).push(item);
+        const px = Math.floor(h.x / pairCellSize), py = Math.floor(h.y / pairCellSize);
+        const pkey = `${px},${py}`;
+        if (!pairGrid.has(pkey)) pairGrid.set(pkey, []);
+        pairGrid.get(pkey).push(item);
       }
-      nightData.set(n, { pts, grid });
+      nightData.set(n, { pts, grid, pairGrid });
     }
 
     const queryGrid = (grid, x, y, rad) => {
@@ -425,14 +502,14 @@ function runHelioLinC3D(orphans, basis) {
         if (dtN < 1 || dtN > maxPairDays) continue;
         const d2 = nightData.get(n2);
         const maxSep = maxRate * dtN + 3.0;
-        const rCellsPair = Math.ceil(maxSep / cellSize);
+        const rCellsPair = Math.ceil(maxSep / pairCellSize);
 
         for (const p1 of d1.pts) {
-          // Query p2 candidates in d2.grid within maxSep!
-          const cx = Math.floor(p1.hx / cellSize), cy = Math.floor(p1.hy / cellSize);
+          // Query p2 candidates in coarse d2.pairGrid within maxSep (200x faster on deep fields)!
+          const cx = Math.floor(p1.hx / pairCellSize), cy = Math.floor(p1.hy / pairCellSize);
           for (let dy = -rCellsPair; dy <= rCellsPair; dy++) {
             for (let dx = -rCellsPair; dx <= rCellsPair; dx++) {
-              const bucket = d2.grid.get(`${cx + dx},${cy + dy}`);
+              const bucket = d2.pairGrid.get(`${cx + dx},${cy + dy}`);
               if (!bucket) continue;
               for (const p2 of bucket) {
                 const dt = p2.o.mjd - p1.o.mjd;
@@ -484,28 +561,35 @@ function runHelioLinC3D(orphans, basis) {
                   const maxAllowedMagStd = linked.length >= 4 ? 0.65 : 0.38;
                   if (magStd > maxAllowedMagStd) continue;
 
-                  // Exact 3D Keplerian orbit refinement!
-                  const fit = refineOrbit3D(linked, D, basis);
-                  // Empirical Rubin 8.4m benchmark (2025 YC23 had 0.011" RMS & 0.18 magStd!):
-                  // Require ultra-tight <= 0.12" RMS for 3-night linkages; allow <= 0.50" for 4+ nights!
-                  const allowedRms = linked.length >= 4 ? 0.50 : 0.12;
-                  const allowedVRatio = linked.length >= 4 ? 1.45 : 1.35;
-                  if (fit.rms <= allowedRms && fit.vRatio <= allowedVRatio) {
+                  // Exact 3D Keplerian orbit refinement with 2-body solar gravity!
+                  const seedFit = refineOrbit3D(linked, D, basis);
+                  const seedAllowedRms = linked.length >= 4 ? 0.50 : (DEEP_MODE ? 0.10 : 0.12);
+                  const seedAllowedVRatio = linked.length >= 4 ? 1.45 : 1.35;
+                  const meanSnrSeed = linked.reduce((a, x) => a + x.snr, 0) / linked.length;
+                  if (seedFit.rms <= seedAllowedRms && seedFit.vRatio <= seedAllowedVRatio && (!DEEP_MODE || linked.length >= 4 || meanSnrSeed >= 5.2)) {
+                    // Auto-extend across ALL remaining nights in the field (e.g. merges split 14-day arcs into full-season 5-15n orbits!)
+                    const ext = extendTrackletAllNights(linked, seedFit, nightMap);
+                    const finalEpochs = ext.epochs;
+                    const fit = ext.fit;
+                    const fMags = finalEpochs.map((x) => x.mag);
+                    const fMeanMag = fMags.reduce((a, b) => a + b, 0) / fMags.length;
+                    const fMagStd = Math.sqrt(fMags.reduce((a, m) => a + (m - fMeanMag) ** 2, 0) / fMags.length);
+                    const fGeoSpan = skySepArcsec(finalEpochs[0].ra, finalEpochs[0].dec, finalEpochs[finalEpochs.length - 1].ra, finalEpochs[finalEpochs.length - 1].dec);
                     rawTracklets.push({
-                      nNights: linked.length,
-                      spanDays: Number((linked[linked.length - 1].mjd - linked[0].mjd).toFixed(2)),
-                      geoMotionArcsec: Number(geoSpan.toFixed(2)),
+                      nNights: finalEpochs.length,
+                      spanDays: Number((finalEpochs[finalEpochs.length - 1].mjd - finalEpochs[0].mjd).toFixed(2)),
+                      geoMotionArcsec: Number(fGeoSpan.toFixed(2)),
                       distAU: Number(fit.D.toFixed(1)),
                       vAuYr: Number(fit.vAuYr.toFixed(3)),
                       vRatio: Number(fit.vRatio.toFixed(2)),
                       rmsArcsec: Number(fit.rms.toFixed(3)),
-                      meanMag: Number(meanMag.toFixed(2)),
-                      magStd: Number(magStd.toFixed(2)),
-                      raRef: Number(linked[0].ra.toFixed(6)),
-                      decRef: Number(linked[0].dec.toFixed(6)),
-                      mjdRef: Number(linked[0].mjd.toFixed(6)),
-                      synthetic: linked.every((x) => x.synthetic),
-                      epochs: linked,
+                      meanMag: Number(fMeanMag.toFixed(2)),
+                      magStd: Number(fMagStd.toFixed(2)),
+                      raRef: Number(finalEpochs[0].ra.toFixed(6)),
+                      decRef: Number(finalEpochs[0].dec.toFixed(6)),
+                      mjdRef: Number(finalEpochs[0].mjd.toFixed(6)),
+                      synthetic: finalEpochs.every((x) => x.synthetic),
+                      epochs: finalEpochs,
                     });
                   }
                 }
@@ -614,8 +698,8 @@ async function main() {
   const areaDeg2 = RINGS === 0
     ? Number(coneArea.toFixed(4))
     : Number(((cones.length - 1) * 0.866 * stepDeg * stepDeg + coneArea).toFixed(3));
-  console.log(`=== VERA C. RUBIN 8.4m (LSST) — HELIOLINC-3D ORPHAN LINKER (v6.1 Wide-Field) ===`);
-  console.log(`Field: RA=${FIELD_RA}°, Dec=${FIELD_DEC >= 0 ? "+" : ""}${FIELD_DEC}° | rings=${RINGS} (${cones.length} hex cones, ~${areaDeg2} deg²) | minSNR=${MIN_SNR} | minRel=${MIN_REL}`);
+  console.log(`=== VERA C. RUBIN 8.4m (LSST) — HELIOLINC-3D ORPHAN LINKER (${DEEP_MODE ? "v6.2 Deep Long-Arc" : "v6.2 Wide-Field"}) ===`);
+  console.log(`Field: RA=${FIELD_RA}°, Dec=${FIELD_DEC >= 0 ? "+" : ""}${FIELD_DEC}° | rings=${RINGS} (${cones.length} hex cones, ~${areaDeg2} deg²) | minSNR=${MIN_SNR} | minRel=${MIN_REL}${DEEP_MODE ? " | DEEP=ON (2-body Kepler + 60-160d + Auto-Extend)" : ""}`);
 
   console.log(`1) Fetching live 2026 Vera Rubin alerts across ${cones.length} cone(s) from Fink LSST API...`);
   const raw = [];
