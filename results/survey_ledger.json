@@ -1,22 +1,24 @@
 {
-  "generatedAt": "2026-12-07T12:16:58.524Z",
+  "generatedAt": "2026-12-07T19:42:44.733Z",
   "totals": {
-    "campaigns": 56,
-    "activeTileRuns": 556,
-    "uniqueTilesTotal": 547,
+    "campaigns": 64,
+    "activeTileRuns": 674,
+    "uniqueTilesTotal": 665,
     "uniqueTilesPS1": 53,
     "uniqueTilesDECam": 494,
-    "uniqueAreaDeg2": 120.8642,
+    "uniqueTilesCFHT": 118,
+    "uniqueAreaDeg2": 121.35,
     "uniqueAreaPS1": 0.2182,
     "uniqueAreaDECam": 2.034,
+    "uniqueAreaCFHT": 0.4858,
     "uniqueAreaRubin": 118.612,
     "rubinFields": 11,
     "rubinAlertsScanned": 1558834,
     "rubinCleanOrphans": 45719,
-    "totalOrbitsTested": 2324905,
-    "cleanEngineOrbits": 2131774,
+    "totalOrbitsTested": 2848797,
+    "cleanEngineOrbits": 2655666,
     "cleanEngineConfirmedFalseAlarms": 0,
-    "uniqueSkyBoTBodies": 1435,
+    "uniqueSkyBoTBodies": 1891,
     "skybotKBOs": [
       {
         "name": "1999 RA216",
@@ -106,11 +108,244 @@
   },
   "campaigns": [
     {
+      "file": "cfht_areaA_core_ra92p27_N_catalog.json",
+      "prefix": "cfht_areaA_core_ra92p27_N",
+      "survey": "CFHT 3.6m",
+      "version": "v1 (SODA)",
+      "isDECam": false,
+      "isCFHT": true,
+      "isRubin": false,
+      "generatedAt": "2026-12-07T16:16:32.759Z",
+      "center": {
+        "ra": 92.2702,
+        "dec": 24.60565
+      },
+      "ecliptic": {
+        "lambda": 92.06,
+        "beta": 1.18
+      },
+      "galactic": {
+        "l": 186.37,
+        "b": 2.36
+      },
+      "tilesCompleted": 16,
+      "activeTiles": 14,
+      "orbitsTested": 66248,
+      "skybotObjects": 65,
+      "rawBlindDetections": 65,
+      "followup": null,
+      "vettingSummary": "Pre-WCS-fix N block: Scan C=0, top-10 Scan B rejected on N3 (re-scan candidate)"
+    },
+    {
+      "file": "cfht_areaA_core_ra92p27_S_catalog.json",
+      "prefix": "cfht_areaA_core_ra92p27_S",
+      "survey": "CFHT 3.6m",
+      "version": "v2 (WCS-fix)",
+      "isDECam": false,
+      "isCFHT": true,
+      "isRubin": false,
+      "generatedAt": "2026-12-07T19:06:07.329Z",
+      "center": {
+        "ra": 92.2702,
+        "dec": 24.06565
+      },
+      "ecliptic": {
+        "lambda": 92.07,
+        "beta": 0.64
+      },
+      "galactic": {
+        "l": 186.85,
+        "b": 2.1
+      },
+      "tilesCompleted": 16,
+      "activeTiles": 14,
+      "orbitsTested": 66248,
+      "skybotObjects": 74,
+      "rawBlindDetections": 59,
+      "followup": null,
+      "vettingSummary": "v2 WCS-fixed S block: Scan C=0; all 59/59 Scan B audited on raw N3 + 3x3 matrix (0 real)"
+    },
+    {
+      "file": "cfht_areaA_core_ra92p27_catalog.json",
+      "prefix": "cfht_areaA_core_ra92p27",
+      "survey": "CFHT 3.6m",
+      "version": "v2 (WCS-fix)",
+      "isDECam": false,
+      "isCFHT": true,
+      "isRubin": false,
+      "generatedAt": "2026-12-07T17:22:26.460Z",
+      "center": {
+        "ra": 92.2702,
+        "dec": 24.33565
+      },
+      "ecliptic": {
+        "lambda": 92.07,
+        "beta": 0.91
+      },
+      "galactic": {
+        "l": 186.61,
+        "b": 2.23
+      },
+      "tilesCompleted": 16,
+      "activeTiles": 16,
+      "orbitsTested": 75712,
+      "skybotObjects": 69,
+      "rawBlindDetections": 85,
+      "followup": null,
+      "vettingSummary": "v2 WCS-fixed: Scan C + top-15 Scan B audited on raw N1-N3 (0 real; SkyBoT 2000 UR45 55σ)"
+    },
+    {
+      "file": "cfht_areaA_gem_ra100p26_catalog.json",
+      "prefix": "cfht_areaA_gem_ra100p26",
+      "survey": "CFHT 3.6m",
+      "version": "v1 (SODA)",
+      "isDECam": false,
+      "isCFHT": true,
+      "isRubin": false,
+      "generatedAt": "2026-12-07T15:24:16.191Z",
+      "center": {
+        "ra": 100.35434,
+        "dec": 25.7255
+      },
+      "ecliptic": {
+        "lambda": 99.33,
+        "beta": 2.62
+      },
+      "galactic": {
+        "l": 188.74,
+        "b": 9.37
+      },
+      "tilesCompleted": 16,
+      "activeTiles": 16,
+      "orbitsTested": 65152,
+      "skybotObjects": 18,
+      "rawBlindDetections": 0,
+      "followup": null,
+      "vettingSummary": "Clean null (0 false alarms)"
+    },
+    {
+      "file": "cfht_areaA_gem_ra97p85_catalog.json",
+      "prefix": "cfht_areaA_gem_ra97p85",
+      "survey": "CFHT 3.6m",
+      "version": "v1 (SODA)",
+      "isDECam": false,
+      "isCFHT": true,
+      "isRubin": false,
+      "generatedAt": "2026-12-07T14:43:25.483Z",
+      "center": {
+        "ra": 97.9029,
+        "dec": 25.03174
+      },
+      "ecliptic": {
+        "lambda": 97.16,
+        "beta": 1.79
+      },
+      "galactic": {
+        "l": 188.39,
+        "b": 7.08
+      },
+      "tilesCompleted": 16,
+      "activeTiles": 14,
+      "orbitsTested": 59220,
+      "skybotObjects": 109,
+      "rawBlindDetections": 1,
+      "followup": null,
+      "vettingSummary": "Audited on 3 raw CFHT nights (+0.3/-0.2/-0.9σ empty sky; 1.48\" 2009 WCS jitter)"
+    },
+    {
+      "file": "cfht_areaA_taurus_ra78p06_N_catalog.json",
+      "prefix": "cfht_areaA_taurus_ra78p06_N",
+      "survey": "CFHT 3.6m",
+      "version": "v1 (SODA)",
+      "isDECam": false,
+      "isCFHT": true,
+      "isRubin": false,
+      "generatedAt": "2026-12-07T16:17:18.596Z",
+      "center": {
+        "ra": 78.08669,
+        "dec": 19.24237
+      },
+      "ecliptic": {
+        "lambda": 78.74,
+        "beta": -3.73
+      },
+      "galactic": {
+        "l": 184.01,
+        "b": -11.64
+      },
+      "tilesCompleted": 16,
+      "activeTiles": 14,
+      "orbitsTested": 60872,
+      "skybotObjects": 97,
+      "rawBlindDetections": 2,
+      "followup": null,
+      "vettingSummary": "Pre-WCS-fix N block: 2 Scan B rejected on raw 4-night frames (caught WCS bug!)"
+    },
+    {
+      "file": "cfht_areaA_taurus_ra78p06_S_catalog.json",
+      "prefix": "cfht_areaA_taurus_ra78p06_S",
+      "survey": "CFHT 3.6m",
+      "version": "v2 (WCS-fix)",
+      "isDECam": false,
+      "isCFHT": true,
+      "isRubin": false,
+      "generatedAt": "2026-12-07T19:06:06.046Z",
+      "center": {
+        "ra": 78.08669,
+        "dec": 18.70237
+      },
+      "ecliptic": {
+        "lambda": 78.69,
+        "beta": -4.27
+      },
+      "galactic": {
+        "l": 184.46,
+        "b": -11.95
+      },
+      "tilesCompleted": 16,
+      "activeTiles": 14,
+      "orbitsTested": 60872,
+      "skybotObjects": 75,
+      "rawBlindDetections": 3,
+      "followup": null,
+      "vettingSummary": "v2 WCS-fixed S block: Scan C=0, 3/3 Scan B rejected by 4x4 static matrix (0 real; SkyBoT V=24.7!)"
+    },
+    {
+      "file": "cfht_areaA_taurus_ra78p06_catalog.json",
+      "prefix": "cfht_areaA_taurus_ra78p06",
+      "survey": "CFHT 3.6m",
+      "version": "v2 (WCS-fix)",
+      "isDECam": false,
+      "isCFHT": true,
+      "isRubin": false,
+      "generatedAt": "2026-12-07T17:22:13.268Z",
+      "center": {
+        "ra": 78.08669,
+        "dec": 18.97237
+      },
+      "ecliptic": {
+        "lambda": 78.71,
+        "beta": -4
+      },
+      "galactic": {
+        "l": 184.24,
+        "b": -11.8
+      },
+      "tilesCompleted": 16,
+      "activeTiles": 16,
+      "orbitsTested": 69568,
+      "skybotObjects": 74,
+      "rawBlindDetections": 2,
+      "followup": null,
+      "vettingSummary": "v2 WCS-fixed: Scan C=0, 2 Scan B rejected by 4x4 static matrix (0 real; SkyBoT 2010 VB251 20σ)"
+    },
+    {
       "file": "decam_v3_ra10p00_catalog.json",
       "prefix": "decam_v3_ra10p00",
       "survey": "DECam 4m",
       "version": "v3 (NSC-ref)",
       "isDECam": true,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-06T08:32:33.236Z",
       "center": {
@@ -139,6 +374,7 @@
       "survey": "DECam 4m",
       "version": "v3 (NSC-ref)",
       "isDECam": true,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-06T08:29:49.491Z",
       "center": {
@@ -173,6 +409,7 @@
       "survey": "DECam 4m",
       "version": "v3 (NSC-ref)",
       "isDECam": true,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-06T08:38:48.694Z",
       "center": {
@@ -201,6 +438,7 @@
       "survey": "DECam 4m",
       "version": "v4 (LS-DR10)",
       "isDECam": true,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-06T11:32:38.212Z",
       "center": {
@@ -229,6 +467,7 @@
       "survey": "DECam 4m",
       "version": "v4 (LS-DR10)",
       "isDECam": true,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-06T11:28:50.989Z",
       "center": {
@@ -257,6 +496,7 @@
       "survey": "DECam 4m",
       "version": "v4 (LS-DR10)",
       "isDECam": true,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-06T11:26:58.921Z",
       "center": {
@@ -295,6 +535,7 @@
       "survey": "DECam 4m",
       "version": "v4 (LS-DR10)",
       "isDECam": true,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-06T09:34:25.519Z",
       "center": {
@@ -329,6 +570,7 @@
       "survey": "DECam 4m",
       "version": "v4 (LS-DR10)",
       "isDECam": true,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-06T09:37:13.532Z",
       "center": {
@@ -357,6 +599,7 @@
       "survey": "DECam 4m",
       "version": "v4 (LS-DR10)",
       "isDECam": true,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-06T10:17:34.116Z",
       "center": {
@@ -391,6 +634,7 @@
       "survey": "DECam 4m",
       "version": "v4 (LS-DR10)",
       "isDECam": true,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-06T10:15:57.603Z",
       "center": {
@@ -419,6 +663,7 @@
       "survey": "DECam 4m",
       "version": "v4 (LS-DR10)",
       "isDECam": true,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-06T09:38:42.817Z",
       "center": {
@@ -447,6 +692,7 @@
       "survey": "DECam 4m",
       "version": "v4 (LS-DR10)",
       "isDECam": true,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-06T10:17:23.310Z",
       "center": {
@@ -475,6 +721,7 @@
       "survey": "DECam 4m",
       "version": "v4 (LS-DR10)",
       "isDECam": true,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-06T10:49:57.679Z",
       "center": {
@@ -511,6 +758,7 @@
       "survey": "DECam 4m",
       "version": "v4 (LS-DR10)",
       "isDECam": true,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-06T10:49:47.765Z",
       "center": {
@@ -547,6 +795,7 @@
       "survey": "DECam 4m",
       "version": "v4 (LS-DR10)",
       "isDECam": true,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-06T10:46:54.111Z",
       "center": {
@@ -575,6 +824,7 @@
       "survey": "DECam 4m",
       "version": "v5 (2025-26)",
       "isDECam": true,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-06T13:03:17.927Z",
       "center": {
@@ -603,6 +853,7 @@
       "survey": "DECam 4m",
       "version": "v5 (2025-26)",
       "isDECam": true,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-06T14:02:44.103Z",
       "center": {
@@ -631,6 +882,7 @@
       "survey": "DECam 4m",
       "version": "v5 (2025-26)",
       "isDECam": true,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-06T13:06:34.178Z",
       "center": {
@@ -659,6 +911,7 @@
       "survey": "DECam 4m",
       "version": "v5 (2025-26)",
       "isDECam": true,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-06T21:16:18.947Z",
       "center": {
@@ -687,6 +940,7 @@
       "survey": "DECam 4m",
       "version": "v5 (2025-26)",
       "isDECam": true,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-06T14:14:22.053Z",
       "center": {
@@ -715,6 +969,7 @@
       "survey": "DECam 4m",
       "version": "v5 (2025-26)",
       "isDECam": true,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-06T14:25:30.921Z",
       "center": {
@@ -743,6 +998,7 @@
       "survey": "DECam 4m",
       "version": "v5 (2025-26)",
       "isDECam": true,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-06T21:34:34.101Z",
       "center": {
@@ -771,6 +1027,7 @@
       "survey": "DECam 4m",
       "version": "v5 (2025-26)",
       "isDECam": true,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-06T21:32:22.318Z",
       "center": {
@@ -799,6 +1056,7 @@
       "survey": "DECam 4m",
       "version": "v5 (2025-26)",
       "isDECam": true,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-06T11:37:34.648Z",
       "center": {
@@ -827,6 +1085,7 @@
       "survey": "DECam 4m",
       "version": "v5 (2025-26)",
       "isDECam": true,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-06T12:08:14.392Z",
       "center": {
@@ -855,6 +1114,7 @@
       "survey": "DECam 4m",
       "version": "v5 (2025-26)",
       "isDECam": true,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-07T12:00:02.106Z",
       "center": {
@@ -883,6 +1143,7 @@
       "survey": "DECam 4m",
       "version": "v5 (2025-26)",
       "isDECam": true,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-07T12:10:01.515Z",
       "center": {
@@ -909,7 +1170,7 @@
           "LIKELY_NOISE_OR_ARTIFACT": 1
         }
       },
-      "vettingSummary": "1× LIKELY NOISE OR ARTIFACT"
+      "vettingSummary": "Audited on raw S31: G=18.4 star wing on FWHM=6.78px frame (fixed!)"
     },
     {
       "file": "mosaic_catalog.json",
@@ -917,6 +1178,7 @@
       "survey": "Pan-STARRS1",
       "version": "v1",
       "isDECam": false,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-05T19:57:39.659Z",
       "center": {
@@ -945,6 +1207,7 @@
       "survey": "Pan-STARRS1",
       "version": "v2",
       "isDECam": false,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-05T21:14:25.536Z",
       "center": {
@@ -980,6 +1243,7 @@
       "survey": "Pan-STARRS1",
       "version": "v2",
       "isDECam": false,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-05T21:17:16.024Z",
       "center": {
@@ -1016,6 +1280,7 @@
       "survey": "Pan-STARRS1",
       "version": "v3",
       "isDECam": false,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-05T21:53:02.944Z",
       "center": {
@@ -1044,6 +1309,7 @@
       "survey": "Pan-STARRS1",
       "version": "v3",
       "isDECam": false,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-05T21:57:44.478Z",
       "center": {
@@ -1072,6 +1338,7 @@
       "survey": "Pan-STARRS1",
       "version": "v3-riz",
       "isDECam": false,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-05T22:30:55.322Z",
       "center": {
@@ -1100,6 +1367,7 @@
       "survey": "Pan-STARRS1",
       "version": "v3-riz",
       "isDECam": false,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-05T22:32:36.566Z",
       "center": {
@@ -1128,6 +1396,7 @@
       "survey": "Pan-STARRS1",
       "version": "v3-riz",
       "isDECam": false,
+      "isCFHT": false,
       "isRubin": false,
       "generatedAt": "2026-12-05T22:32:53.738Z",
       "center": {
@@ -1544,7 +1813,7 @@
       "file": "rubin_v62_deep_cosmos_rubin_catalog.json",
       "prefix": "rubin_v62_deep_cosmos",
       "survey": "Vera Rubin 8.4m",
-      "version": "v6 (Pilot)",
+      "version": "v6.2 (Deep)",
       "isDECam": false,
       "isRubin": true,
       "generatedAt": "2026-12-07T08:02:51.928Z",
@@ -1576,7 +1845,7 @@
       "file": "rubin_v62_deep_ecdfs_rubin_catalog.json",
       "prefix": "rubin_v62_deep_ecdfs",
       "survey": "Vera Rubin 8.4m",
-      "version": "v6 (Pilot)",
+      "version": "v6.2 (Deep)",
       "isDECam": false,
       "isRubin": true,
       "generatedAt": "2026-12-07T07:57:16.396Z",
@@ -1608,7 +1877,7 @@
       "file": "rubin_v62_deep_xmmlss_rubin_catalog.json",
       "prefix": "rubin_v62_deep_xmmlss",
       "survey": "Vera Rubin 8.4m",
-      "version": "v6 (Pilot)",
+      "version": "v6.2 (Deep)",
       "isDECam": false,
       "isRubin": true,
       "generatedAt": "2026-12-07T07:47:45.619Z",

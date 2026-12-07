@@ -72,7 +72,7 @@ function wcsSkyToPixel(header, raDeg, decDeg) {
   const eta = ((Math.cos(dec0) * Math.sin(dec) - Math.sin(dec0) * Math.cos(dec) * Math.cos(dRa)) / denom) / DEG;
   const cdelt1 = header.CDELT1 || 6.9444446e-5;
   const cdelt2 = header.CDELT2 || 6.9444446e-5;
-  const pc11 = header.PC001001 ?? -1;
+  const pc11 = header.PC001001 ?? (cdelt1 < 0 ? 1 : -1);
   const pc22 = header.PC002002 ?? 1;
   return {
     x: (header.CRPIX1 - 1) + xi / (pc11 * cdelt1),
@@ -83,7 +83,7 @@ function wcsSkyToPixel(header, raDeg, decDeg) {
 function wcsPixelToSky(header, x, y) {
   const cdelt1 = header.CDELT1 || 6.9444446e-5;
   const cdelt2 = header.CDELT2 || 6.9444446e-5;
-  const pc11 = header.PC001001 ?? -1;
+  const pc11 = header.PC001001 ?? (cdelt1 < 0 ? 1 : -1);
   const pc22 = header.PC002002 ?? 1;
   const xi = (x - (header.CRPIX1 - 1)) * pc11 * cdelt1 * DEG;
   const eta = (y - (header.CRPIX2 - 1)) * pc22 * cdelt2 * DEG;

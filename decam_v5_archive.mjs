@@ -892,7 +892,7 @@ async function main() {
             CTYPE1: "RA---TAN", CTYPE2: "DEC--TAN",
             CRVAL1: t.ra, CRVAL2: t.dec,
             CRPIX1: SIZE_PX / 2 + 0.5, CRPIX2: SIZE_PX / 2 + 0.5,
-            CDELT1: -0.25 / 3600, CDELT2: 0.25 / 3600,
+            CDELT1: -0.25 / 3600, CDELT2: 0.25 / 3600, PC001001: 1.0, PC002002: 1.0,
             FILTER: flt, SURVEY: "LS-DR10",
           });
           stacksMap[flt] = fname;
@@ -911,7 +911,7 @@ async function main() {
           CTYPE1: "RA---TAN", CTYPE2: "DEC--TAN",
           CRVAL1: t.ra, CRVAL2: t.dec,
           CRPIX1: SIZE_PX / 2 + 0.5, CRPIX2: SIZE_PX / 2 + 0.5,
-          CDELT1: -0.25 / 3600, CDELT2: 0.25 / 3600,
+          CDELT1: -0.25 / 3600, CDELT2: 0.25 / 3600, PC001001: 1.0, PC002002: 1.0,
           "MJD-OBS": exp.mjd, EXPTIME: exp.exptime, FILTER: exp.filter,
         };
         if (Number.isFinite(fits.header.MAGZERO)) warpCards.MAGZERO = fits.header.MAGZERO;

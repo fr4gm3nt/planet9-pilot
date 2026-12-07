@@ -53,10 +53,12 @@ function icrsToGalactic(raDeg, decDeg) {
 
 function classifyCatalog(filename) {
   const isRubin = /_rubin_catalog\.json$/i.test(filename);
-  const isDECam = !isRubin && /^decam_/i.test(filename);
-  const survey = isRubin ? "Vera Rubin 8.4m" : (isDECam ? "DECam 4m" : "Pan-STARRS1");
+  const isCFHT = !isRubin && /^cfht_/i.test(filename);
+  const isDECam = !isRubin && !isCFHT && /^decam_/i.test(filename);
+  const survey = isRubin ? "Vera Rubin 8.4m" : (isCFHT ? "CFHT 3.6m" : (isDECam ? "DECam 4m" : "Pan-STARRS1"));
   let version = "v1";
-  if (isRubin) version = /v61|v6\.1/i.test(filename) ? "v6.1 (HelioLinC)" : "v6 (Pilot)";
+  if (isRubin) version = /v62|v6\.2/i.test(filename) ? "v6.2 (Deep)" : (/v61|v6\.1/i.test(filename) ? "v6.1 (HelioLinC)" : "v6 (Pilot)");
+  else if (isCFHT) version = "v1 (SODA)";
   else if (/decam_v5/i.test(filename)) version = "v5 (2025-26)";
   else if (/decam_v4/i.test(filename)) version = "v4 (LS-DR10)";
   else if (/decam_v3/i.test(filename)) version = "v3 (NSC-ref)";
@@ -64,7 +66,7 @@ function classifyCatalog(filename) {
   else if (/v3/i.test(filename)) version = "v3";
   else if (/v2/i.test(filename)) version = "v2";
   const prefix = filename.replace(/_rubin_catalog\.json$/i, "").replace(/_catalog\.json$/i, "");
-  return { survey, version, prefix, isDECam, isRubin };
+  return { survey, version, prefix, isDECam, isCFHT, isRubin };
 }
 
 function loadFollowupStats(prefix) {
@@ -93,9 +95,9 @@ function generateLedgerSVG(ledger) {
   // Top KPI Cards
   const kpis = [
     {
-      label: "Unique Searched Area (3 Telescopes)",
+      label: "Unique Searched Area (4 Telescopes)",
       val: `${ledger.totals.uniqueAreaDeg2.toFixed(2)} deg²`,
-      sub: `Rubin 8.4m: ${ledger.totals.uniqueAreaRubin.toFixed(2)} | DECam 4m: ${ledger.totals.uniqueAreaDECam.toFixed(2)} | PS1: ${ledger.totals.uniqueAreaPS1.toFixed(2)}`,
+      sub: `Rubin: ${ledger.totals.uniqueAreaRubin.toFixed(2)} | DECam: ${ledger.totals.uniqueAreaDECam.toFixed(2)} | CFHT: ${ledger.totals.uniqueAreaCFHT.toFixed(2)} | PS1: ${ledger.totals.uniqueAreaPS1.toFixed(2)}`,
       col: "#38bdf8",
     },
     {
@@ -190,7 +192,7 @@ function generateLedgerSVG(ledger) {
       const r = c.areaDeg2 >= 5 ? 11 : 6.5;
       return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}" fill="#f43f5e" fill-opacity="0.28" stroke="#fb7185" stroke-width="2"/>`;
     }
-    const col = c.isDECam ? (c.version.startsWith("v5") ? "#a855f7" : (c.version.startsWith("v4") ? "#22c55e" : "#f59e0b")) : "#38bdf8";
+    const col = c.isCFHT ? "#facc15" : (c.isDECam ? (c.version.startsWith("v5") ? "#a855f7" : (c.version.startsWith("v4") ? "#22c55e" : "#f59e0b")) : "#38bdf8");
     const r = c.activeTiles > 0 ? 6 : 4;
     return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}" fill="${col}" fill-opacity="0.75" stroke="#0f172a" stroke-width="1.2"/>`;
   }).join("");
@@ -224,7 +226,7 @@ function generateLedgerSVG(ledger) {
   const rows = ledger.campaigns.map((c, idx) => {
     const y = tableY + 34 + idx * 27;
     const bg = idx % 2 === 0 ? "#0f172a" : "#162033";
-    const survCol = c.isRubin ? "#fb7185" : (c.isDECam ? "#4ade80" : "#38bdf8");
+    const survCol = c.isRubin ? "#fb7185" : (c.isCFHT ? "#facc15" : (c.isDECam ? "#4ade80" : "#38bdf8"));
     const detCol = c.rawBlindDetections === 0 ? "#22c55e" : (c.isRubin ? "#f472b6" : (c.version.includes("v4") || c.version.includes("v3") ? "#f59e0b" : "#94a3b8"));
     const tilesOrArea = c.isRubin ? `${c.areaDeg2.toFixed(2)} deg²` : `${c.activeTiles}/${c.tilesCompleted}`;
     const orbitsOrAlerts = c.isRubin ? `${c.rubinAlerts.toLocaleString()} al.` : c.orbitsTested.toLocaleString();
@@ -245,8 +247,8 @@ function generateLedgerSVG(ledger) {
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
   <rect width="${W}" height="${H}" fill="#0f172a"/>
-  <text x="${W / 2}" y="34" text-anchor="middle" fill="#f8fafc" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="700">planet9-pilot — 3-Telescope Outer Solar System Survey Coverage &amp; Orbit Ledger</text>
-  <text x="${W / 2}" y="56" text-anchor="middle" fill="#94a3b8" font-family="Segoe UI, Arial, sans-serif" font-size="12.5">Updated ${esc(ledger.generatedAt.slice(0, 16).replace("T", " "))} UTC | Pan-STARRS1 (1.8m) + DECam (4.0m) + Vera C. Rubin LSST (8.4m Live 2026) + Gaia DR4 + SkyBoT + MPC</text>
+  <text x="${W / 2}" y="34" text-anchor="middle" fill="#f8fafc" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="700">planet9-pilot — 4-Telescope Outer Solar System Survey Coverage &amp; Orbit Ledger</text>
+  <text x="${W / 2}" y="56" text-anchor="middle" fill="#94a3b8" font-family="Segoe UI, Arial, sans-serif" font-size="12.5">Updated ${esc(ledger.generatedAt.slice(0, 16).replace("T", " "))} UTC | Pan-STARRS1 (1.8m) + CFHT MegaCam (3.6m) + DECam (4.0m) + Vera C. Rubin LSST (8.4m) + Gaia DR4 + SkyBoT</text>
 
   ${kpiCards}
 
@@ -267,7 +269,7 @@ function generateLedgerSVG(ledger) {
   <text x="${map.x + map.w - 10}" y="${map.y + 46}" text-anchor="end" fill="#fb7185" font-size="10">◯ Vera C. Rubin 8.4m LSST</text>
 
   <!-- Campaign Ledger Table -->
-  <text x="30" y="${tableY - 8}" fill="#f1f5f9" font-size="13.5" font-weight="700">Scanned Campaigns (${ledger.campaigns.length} catalogs: PS1 + DECam 4m + Vera Rubin 8.4m)</text>
+  <text x="30" y="${tableY - 8}" fill="#f1f5f9" font-size="13.5" font-weight="700">Scanned Campaigns (${ledger.campaigns.length} catalogs: PS1 + CFHT 3.6m + DECam 4m + Vera Rubin 8.4m)</text>
   <rect x="30" y="${tableY}" width="1180" height="24" fill="#1e293b"/>
   <text x="42" y="${tableY + 16}" fill="#94a3b8" font-size="10.2" font-weight="700">Campaign</text>
   <text x="268" y="${tableY + 16}" fill="#94a3b8" font-size="10.2" font-weight="700">Survey / Engine</text>
@@ -295,6 +297,7 @@ function main() {
   const uniqueTilesAll = [];
   const uniqueTilesPS1 = [];
   const uniqueTilesDECam = [];
+  const uniqueTilesCFHT = [];
   const uniqueRubinFields = []; // { ra, dec, areaDeg2, prefix }
   const uniqueSkyBoTNames = new Set();
   const skybotKBOs = [];
@@ -366,7 +369,7 @@ function main() {
         file,
         prefix: meta.prefix,
         survey: meta.survey,
-        version: meta.version,
+        version: cat.version === "v2-soda-wcsfixed" ? "v2 (WCS-fix)" : meta.version,
         isDECam: false,
         isRubin: true,
         generatedAt: cat.generatedAt,
@@ -392,19 +395,20 @@ function main() {
     const activeTiles = tiles.filter((t) => (t.orbitsTested?.total || 0) > 0);
     const orbits = cat.totalOrbitsTested ?? tiles.reduce((a, t) => a + (t.orbitsTested?.total || 0), 0);
     const rawDets = (cat.blindDetections || []).length;
-    const skybot = cat.knownSkyBoTObjectsInMosaic || [];
+    const skybot = cat.knownSkyBoTObjectsInMosaic || cat.skybotObjects || [];
     const ecl = icrsToEcliptic(cat.center.ra, cat.center.dec);
     const gal = icrsToGalactic(cat.center.ra, cat.center.dec);
     const fu = loadFollowupStats(meta.prefix);
 
     totalOrbitsTested += orbits;
     activeTileRuns += activeTiles.length;
-    const isCleanEngine = meta.version === "v3" || meta.version === "v3-riz" || meta.version.startsWith("v4") || meta.version.startsWith("v5");
+    const isCleanEngine = meta.isCFHT || meta.version === "v3" || meta.version === "v3-riz" || meta.version.startsWith("v4") || meta.version.startsWith("v5");
     if (isCleanEngine) cleanEngineOrbits += orbits;
 
     for (const t of activeTiles) {
       addUniqueTile(uniqueTilesAll, t.ra, t.dec);
-      if (meta.isDECam) addUniqueTile(uniqueTilesDECam, t.ra, t.dec);
+      if (meta.isCFHT) addUniqueTile(uniqueTilesCFHT, t.ra, t.dec);
+      else if (meta.isDECam) addUniqueTile(uniqueTilesDECam, t.ra, t.dec);
       else addUniqueTile(uniqueTilesPS1, t.ra, t.dec);
     }
 
@@ -423,6 +427,14 @@ function main() {
     else if (meta.prefix === "decam_v5_2025_leovirgo300s_6ccd_ra168p68") vettingSummary = "Audited: UTC-midnight split on 1700-2577σ star wings (fixed!)";
     else if (meta.prefix === "decam_v5_2025_taurus_hdu10_15") vettingSummary = "Audited on raw FITS: 0 real (neg. LS-DR10 sub / unmasked S15)";
     else if (meta.prefix === "decam_v5_2025_taurus_hdu16_21") vettingSummary = "Audited: 0 real (unmasked Gaia-timeout S8 tile)";
+    else if (meta.prefix === "decam_v5_zone2_taurus_ra65p63") vettingSummary = "Audited on raw S31: G=18.4 star wing on FWHM=6.78px frame (fixed!)";
+    else if (meta.prefix === "cfht_areaA_core_ra92p27") vettingSummary = "v2 WCS-fixed: Scan C + top-15 Scan B audited on raw N1-N3 (0 real; SkyBoT 2000 UR45 55σ)";
+    else if (meta.prefix === "cfht_areaA_core_ra92p27_S") vettingSummary = "v2 WCS-fixed S block: Scan C=0; all 59/59 Scan B audited on raw N3 + 3x3 matrix (0 real)";
+    else if (meta.prefix === "cfht_areaA_taurus_ra78p06") vettingSummary = "v2 WCS-fixed: Scan C=0, 2 Scan B rejected by 4x4 static matrix (0 real; SkyBoT 2010 VB251 20σ)";
+    else if (meta.prefix === "cfht_areaA_taurus_ra78p06_S") vettingSummary = "v2 WCS-fixed S block: Scan C=0, 3/3 Scan B rejected by 4x4 static matrix (0 real; SkyBoT V=24.7!)";
+    else if (meta.prefix === "cfht_areaA_core_ra92p27_N") vettingSummary = "Pre-WCS-fix N block: Scan C=0, top-10 Scan B rejected on N3 (re-scan candidate)";
+    else if (meta.prefix === "cfht_areaA_taurus_ra78p06_N") vettingSummary = "Pre-WCS-fix N block: 2 Scan B rejected on raw 4-night frames (caught WCS bug!)";
+    else if (meta.prefix === "cfht_areaA_gem_ra97p85") vettingSummary = "Audited on 3 raw CFHT nights (+0.3/-0.2/-0.9σ empty sky; 1.48\" 2009 WCS jitter)";
     else if (fu) {
       const parts = Object.entries(fu.counts).map(([k, v]) => `${v}× ${k.replace(/_/g, " ")}`);
       vettingSummary = parts.join(", ");
@@ -434,8 +446,9 @@ function main() {
       file,
       prefix: meta.prefix,
       survey: meta.survey,
-      version: meta.version,
+      version: cat.version === "v2-soda-wcsfixed" ? "v2 (WCS-fix)" : meta.version,
       isDECam: meta.isDECam,
+      isCFHT: meta.isCFHT,
       isRubin: false,
       generatedAt: cat.generatedAt,
       center: cat.center,
@@ -459,6 +472,7 @@ function main() {
   const TILE_AREA_DEG2 = (3.85 / 60) ** 2;
   const uniqueAreaPS1 = Number((uniqueTilesPS1.length * TILE_AREA_DEG2).toFixed(4));
   const uniqueAreaDECam = Number((uniqueTilesDECam.length * TILE_AREA_DEG2).toFixed(4));
+  const uniqueAreaCFHT = Number((uniqueTilesCFHT.length * TILE_AREA_DEG2).toFixed(4));
   const uniqueAreaPS1DECam = Number((uniqueTilesAll.length * TILE_AREA_DEG2).toFixed(4));
   const ledger = {
     generatedAt: new Date().toISOString(),
@@ -468,9 +482,11 @@ function main() {
       uniqueTilesTotal: uniqueTilesAll.length,
       uniqueTilesPS1: uniqueTilesPS1.length,
       uniqueTilesDECam: uniqueTilesDECam.length,
+      uniqueTilesCFHT: uniqueTilesCFHT.length,
       uniqueAreaDeg2: Number((uniqueAreaPS1DECam + uniqueAreaRubin).toFixed(4)),
       uniqueAreaPS1,
       uniqueAreaDECam,
+      uniqueAreaCFHT,
       uniqueAreaRubin: Number(uniqueAreaRubin.toFixed(4)),
       rubinFields: uniqueRubinFields.length,
       rubinAlertsScanned,
@@ -489,9 +505,9 @@ function main() {
   fs.writeFileSync(outJson, JSON.stringify(ledger, null, 2));
   fs.writeFileSync(outSvg, generateLedgerSVG(ledger));
 
-  console.log("=== PLANET9-PILOT 3-TELESCOPE SURVEY COVERAGE LEDGER ===");
+  console.log("=== PLANET9-PILOT 4-TELESCOPE SURVEY COVERAGE LEDGER ===");
   console.log(`Campaigns indexed:         ${ledger.totals.campaigns}`);
-  console.log(`Unique searched sky area:  ${ledger.totals.uniqueAreaDeg2} deg² (Rubin 8.4m: ${ledger.totals.uniqueAreaRubin} deg², DECam 4m: ${ledger.totals.uniqueAreaDECam} deg², PS1: ${ledger.totals.uniqueAreaPS1} deg²)`);
+  console.log(`Unique searched sky area:  ${ledger.totals.uniqueAreaDeg2} deg² (Rubin 8.4m: ${ledger.totals.uniqueAreaRubin} deg², DECam 4m: ${ledger.totals.uniqueAreaDECam} deg², CFHT 3.6m: ${ledger.totals.uniqueAreaCFHT} deg², PS1: ${ledger.totals.uniqueAreaPS1} deg²)`);
   console.log(`PS1+DECam 3D orbits:       ${ledger.totals.totalOrbitsTested.toLocaleString()} (clean v3/v4/v5: ${ledger.totals.cleanEngineOrbits.toLocaleString()})`);
   console.log(`Vera Rubin live alerts:    ${ledger.totals.rubinAlertsScanned.toLocaleString()} raw -> ${ledger.totals.rubinCleanOrphans.toLocaleString()} clean orphans across ${ledger.totals.rubinFields} unique fields`);
   console.log(`Unique SkyBoT bodies seen: ${ledger.totals.uniqueSkyBoTBodies} (known KBOs: ${skybotKBOs.map((k) => `${k.name}`).join(", ") || "none"})`);

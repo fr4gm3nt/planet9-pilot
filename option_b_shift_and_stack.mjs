@@ -84,7 +84,7 @@ function wcsSkyToPixel(header, raDeg, decDeg) {
 
   const cdelt1 = header.CDELT1 || 6.9444446e-5;
   const cdelt2 = header.CDELT2 || 6.9444446e-5;
-  const pc11 = header.PC001001 ?? -1;
+  const pc11 = header.PC001001 ?? (cdelt1 < 0 ? 1 : -1);
   const pc22 = header.PC002002 ?? 1;
 
   // FITS CRPIX is 1-based -> subtract 1 for 0-based JS index
