@@ -27,5 +27,11 @@ results/*
 !results/rubin_v61_cosmos_mega_rubin_catalog.json
 !results/uncataloged_sso_watchlist.md
 !results/uncataloged_sso_watchlist.json
+!results/precovery_2025_board.svg
+!results/precovery_2025_orbits.json
+!results/precovery_3opp_board.svg
+!results/precovery_3opp_orbits.json
+!results/mpc_submissions/
+!results/mpc_submissions/*
 !results/feasibility_report.svg
 !results/step1_blind_scanner_report.svg

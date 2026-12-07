@@ -1,0 +1,34 @@
+# version=2017
+# observatory
+! mpcCode W84
+! name Cerro Tololo Inter-American Observatory-DECam
+# submitter
+! name <YOUR_FULL_NAME>
+# observers
+! name Brout
+! name Lin
+# measurers
+! name <YOUR_FULL_NAME>
+# telescope
+! design Reflector
+! aperture 4.0
+! fRatio 2.7
+! detector CCD
+# software
+! astrometry planet9-pilot (NOIRLab DECam InstCal TPV WCS)
+! photometry planet9-pilot (MAGZERO aperture)
+# comment
+! line Archival DECam InstCal measurements from public NOIRLab Astro Archive (2024B-388081).
+trkSub |mode|stn|obsTime                |ra        |dec       |rmsRA|rmsDec|astCat|mag  |rmsMag|band|photCat|remarks
+P9XK002|CCD |W84|2024-09-30T04:15:22.17Z| 32.332331| -4.880814| 0.19|  0.19|Gaia2 |23.71|  0.28|i   |PS1    |NOIRLab DECam InstCal 2024B-388081 exp=1331162 S5 SNR=3.8
+P9XK002|CCD |W84|2024-09-30T04:17:23.44Z| 32.332471| -4.880716| 0.20|  0.20|Gaia2 |23.61|  0.28|i   |PS1    |NOIRLab DECam InstCal 2024B-388081 exp=1331163 S5 SNR=3.8
+P9XK002|CCD |W84|2024-10-03T04:35:44.08Z| 32.274709| -4.913097| 0.07|  0.07|Gaia2 |23.34|  0.12|r   |PS1    |NOIRLab DECam InstCal 2024B-388081 exp=1331928 S5 SNR=9.3
+P9XK002|CCD |W84|2024-10-03T04:37:44.60Z| 32.274684| -4.913084| 0.07|  0.07|Gaia2 |23.35|  0.11|r   |PS1    |NOIRLab DECam InstCal 2024B-388081 exp=1331929 S5 SNR=9.5
+P9XK002|CCD |W84|2025-10-13T05:22:55.72Z| 34.136951| -4.484420| 0.09|  0.09|Gaia2 |23.46|  0.13|r   |PS1    |NOIRLab DECam InstCal 2025 SNR=8.1
+P9XK002|CCD |W84|2025-10-13T05:24:34.74Z| 34.136919| -4.484373| 0.14|  0.14|Gaia2 |24.02|  0.29|r   |PS1    |NOIRLab DECam InstCal 2025 SNR=3.8
+P9XK002|CCD |W84|2025-10-13T05:26:22.71Z| 34.136784| -4.484469| 0.11|  0.11|Gaia2 |23.34|  0.20|i   |PS1    |NOIRLab DECam InstCal 2025 SNR=5.5
+P9XK002|CCD |W84|2025-10-13T05:28:21.18Z| 34.136814| -4.484599| 0.11|  0.11|Gaia2 |23.25|  0.19|i   |PS1    |NOIRLab DECam InstCal 2025 SNR=5.6
+P9XK002|CCD |W84|2025-10-22T05:51:15.02Z| 33.944177| -4.567758| 0.08|  0.08|Gaia2 |22.97|  0.13|r   |PS1    |NOIRLab DECam InstCal 2025 SNR=8.2
+P9XK002|CCD |W84|2025-10-22T05:52:54.64Z| 33.944132| -4.567752| 0.10|  0.10|Gaia2 |23.45|  0.18|r   |PS1    |NOIRLab DECam InstCal 2025 SNR=6.1
+P9XK002|CCD |W84|2025-10-22T05:54:43.07Z| 33.944102| -4.567740| 0.08|  0.08|Gaia2 |22.96|  0.13|i   |PS1    |NOIRLab DECam InstCal 2025 SNR=8.4
+P9XK002|CCD |W84|2025-10-22T05:56:41.58Z| 33.944067| -4.567749| 0.08|  0.08|Gaia2 |22.69|  0.10|i   |PS1    |NOIRLab DECam InstCal 2025 SNR=10.3

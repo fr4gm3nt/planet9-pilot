@@ -1,13 +1,23 @@
 # Uncataloged Outer Solar System (SSO) Watchlist — `planet9-pilot`
 
-> **Last verified:** `2026-12-07 08:59 UTC` *(upgraded via `v6.2 Deep Long-Arc`: **4 uncataloged KBOs/SDOs**, **31 detections**, arcs **21–33 days**!)*
-> **Verification sources checked (ALL returned 0 matches):**
-> 1. **IMCCE SkyBoT (`X05`, `15'` radius, all epochs)** -> `0` matches
-> 2. **Harvard MPC `MPChecker` (`X05`, `15'` radius, `V < 26.0`)** -> `0` KBO/TNO matches (positive control `2015 TQ454` recovered at `0.3'W 0.3'S`)
+> **Last verified:** `2026-12-07 10:12 UTC` *(**4 / 4 CONFIRMED 3-OPPOSITION PRECOVERIES** across `DECam 4m W84 2024` + `DECam 4m W84 2025` + `Vera C. Rubin 8.4m X05 2026`! Arcs stretched from `21–33 d` → **`757–819 days` (`2.07–2.24 yr`, 3 oppositions)**, full 6-body JPL DE441 N-body RK4 `RMS = 0.092″–0.129″` — locking in **`XMM-KBO-5`** as a **Detached Outer TNO** with **`a = 96.688 AU, e = 0.5866, q = 39.974 AU, Q = 153.4 AU, P = 951 yr`**!)*
+> **Visual proof & full 3-opposition astrometry:** [precovery_3opp_board.svg](precovery_3opp_board.svg) | [precovery_3opp_orbits.json](precovery_3opp_orbits.json) | [precovery_2025_board.svg](precovery_2025_board.svg) | [precovery_2025_orbits.json](precovery_2025_orbits.json)
+> **Verification sources checked (ALL returned `0` TNO/KBO matches across 2024, 2025 & 2026):**
+> 1. **IMCCE SkyBoT (`X05` 2026 & `W84` 2024–2025)** -> `0` KBO/TNO matches
+> 2. **Harvard MPC `MPChecker` (`X05` 2026 `15'` & `W84` 2024–2025 `5'`, `V < 26.0`)** -> `0` KBO/TNO matches (positive control `2015 TQ454` recovered at `0.3'W 0.3'S`)
 > 3. **Harvard MPC `Distant.txt` (`9,541` known TNOs/KBOs/Centaurs)** -> `0` matches
 > 4. **Harvard MPC Isolated Tracklet File `itf.txt.gz` (`8,986,031` observations)** -> `0` matches (`X05` Oct–Dec 2026 tracklets not yet ingested into public ITF)
 > 5. **Fink LSST Broker (`api.lsst.fink-portal.org/api/v1/sources`)** -> `ssObjectId = 0` on all epochs
 > 6. **Independent MPC/SBN Linker (`sso.fullnode.pro`)** -> `404 Unknown detection` on all 4 objects
+
+## Confirmed 3-Opposition Orbits (`DECam 2024` + `DECam 2025` + `Rubin 2026`, 6-Body JPL DE441 N-Body RK4)
+
+| Object | Class | Arc (`3 opp`) | Nights (`24+25+26`) | 6-Body RMS | `a` (AU) | `e` | `q` (AU) | `Q` (AU) | `i` (°) | `ϖ` (°) | `P` (yr) | `H_V` / Size |
+|---|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| **`XMM-KBO-5` ★** | **Detached Outer TNO** | **789.9 d (2.16 yr)** | **`3+3+5 = 11n`** | **`0.1290″`** | **`96.688`** | **`0.5866`** | **`39.974`** | **`153.4`** | `24.72°` | `15.39°` | **`951`** | `7.7` (~110–190 km) |
+| **`XMM-KBO-2`** | Scattered / Resonant SDO | **792.9 d (2.17 yr)** | `2+2+8 = 12n` | **`0.0921″`** | **`57.717`** | `0.3948` | `34.931` | `80.5` | `17.58°` | `28.76°` | `439` | `8.0` (~100–170 km) |
+| **`XMM-KBO-1`** | Excited / Resonant KBO | **756.9 d (2.07 yr)** | `2+2+12 = 16n` | **`0.1041″`** | **`45.762`** | `0.2300` | `35.238` | `56.3` | `18.54°` | `81.30°` | `310` | `7.3` (~130–230 km) |
+| **`XMM-KBO-4`** | Hot Classical KBO | **818.8 d (2.24 yr)** | `3+2+6 = 11n` | **`0.1189″`** | **`41.683`** | `0.0379` | `40.104` | `43.3` | `19.35°` | `291.99°` | `269` | `7.4` (~125–220 km) |
 
 ---
 

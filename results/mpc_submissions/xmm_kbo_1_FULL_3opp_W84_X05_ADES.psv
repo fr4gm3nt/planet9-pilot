@@ -1,0 +1,64 @@
+# version=2017
+# observatory
+! mpcCode W84
+! name Cerro Tololo Inter-American Observatory-DECam
+# submitter
+! name <YOUR_FULL_NAME>
+# observers
+! name Zach Stone
+! name Lidman
+# measurers
+! name <YOUR_FULL_NAME>
+# telescope
+! design Reflector
+! aperture 4.0
+! fRatio 2.7
+! detector CCD
+# software
+! astrometry planet9-pilot (NOIRLab DECam InstCal TPV WCS)
+! photometry planet9-pilot (MAGZERO aperture)
+# comment
+! line Archival DECam InstCal measurements from public NOIRLab Astro Archive (2024B-388081).
+trkSub |mode|stn|obsTime                |ra        |dec       |rmsRA|rmsDec|astCat|mag  |rmsMag|band|photCat|remarks
+P9XK001|CCD |W84|2024-11-05T03:53:33.90Z| 31.835746| -6.421102| 0.06|  0.06|Gaia2 |22.84|  0.09|i   |PS1    |NOIRLab DECam InstCal 2024B-388081 exp=1338350 S21 SNR=11.5
+P9XK001|CCD |W84|2024-11-05T03:55:37.76Z| 31.835682| -6.421121| 0.07|  0.07|Gaia2 |23.06|  0.12|i   |PS1    |NOIRLab DECam InstCal 2024B-388081 exp=1338351 S21 SNR=8.7
+P9XK001|CCD |W84|2024-11-08T04:51:05.72Z| 31.773683| -6.437787| 0.07|  0.07|Gaia2 |23.40|  0.11|r   |PS1    |NOIRLab DECam InstCal 2024B-388081 exp=1339013 S21 SNR=9.7
+P9XK001|CCD |W84|2024-11-08T04:53:08.65Z| 31.773668| -6.437756| 0.06|  0.06|Gaia2 |23.41|  0.10|r   |PS1    |NOIRLab DECam InstCal 2024B-388081 exp=1339014 S21 SNR=10.9
+P9XK001|CCD |W84|2025-09-13T06:17:32.53Z| 34.464617| -5.499132| 0.10|  0.10|Gaia2 |23.64|  0.18|r   |PS1    |NOIRLab DECam InstCal 2025 SNR=5.9
+P9XK001|CCD |W84|2025-09-13T06:19:11.45Z| 34.464594| -5.499145| 0.09|  0.09|Gaia2 |23.47|  0.15|r   |PS1    |NOIRLab DECam InstCal 2025 SNR=7.1
+P9XK001|CCD |W84|2025-09-13T06:21:01.16Z| 34.464624| -5.499175| 0.09|  0.09|Gaia2 |22.89|  0.15|i   |PS1    |NOIRLab DECam InstCal 2025 SNR=7.2
+P9XK001|CCD |W84|2025-09-13T06:23:00.54Z| 34.464529| -5.499203| 0.10|  0.10|Gaia2 |22.92|  0.19|i   |PS1    |NOIRLab DECam InstCal 2025 SNR=5.8
+P9XK001|CCD |W84|2025-09-16T07:15:36.98Z| 34.423515| -5.531740| 0.07|  0.07|Gaia2 |23.17|  0.08|r   |PS1    |NOIRLab DECam InstCal 2025 SNR=14.2
+P9XK001|CCD |W84|2025-09-16T07:17:17.00Z| 34.423552| -5.531758| 0.07|  0.07|Gaia2 |23.36|  0.10|r   |PS1    |NOIRLab DECam InstCal 2025 SNR=11.2
+P9XK001|CCD |W84|2025-09-16T07:19:06.22Z| 34.423501| -5.531756| 0.07|  0.07|Gaia2 |22.85|  0.08|i   |PS1    |NOIRLab DECam InstCal 2025 SNR=13.7
+P9XK001|CCD |W84|2025-09-16T07:21:04.96Z| 34.423457| -5.531754| 0.07|  0.07|Gaia2 |23.08|  0.09|i   |PS1    |NOIRLab DECam InstCal 2025 SNR=12.3
+
+# observatory
+! mpcCode X05
+! name Vera C. Rubin Observatory, Cerro Pachon
+# submitter
+! name <YOUR_FULL_NAME>
+# observers
+! name Rubin Observatory LSST Survey
+# measurers
+! name Rubin Observatory Alert Production / <YOUR_FULL_NAME>
+# telescope
+! design Reflector
+! aperture 8.4
+! fRatio 1.23
+! detector CCD
+# comment
+! line Public LSST alert stream DIA sources retrieved via Fink broker (midpointMjdTai converted to UTC via TAI-UTC=37.0s). For Rubin SARC vetting.
+trkSub |mode|stn|obsTime                |ra        |dec       |rmsRA|rmsDec|astCat|mag  |rmsMag|band|photCat|remarks
+P9XK001|CCD |X05|2026-10-30T03:14:06.67Z| 35.265930| -5.494725| 0.05|  0.05|Gaia3 |22.51|  0.11|i   |PS1    |Rubin LSST Fink diaSourceId=171141216434389028 SNR=9.9
+P9XK001|CCD |X05|2026-11-06T04:49:08.25Z| 35.117029| -5.540862| 0.04|  0.04|Gaia3 |22.62|  0.07|i   |PS1    |Rubin LSST Fink diaSourceId=171172011916656744 SNR=15.2
+P9XK001|CCD |X05|2026-11-07T04:09:38.65Z| 35.096676| -5.546533| 0.05|  0.05|Gaia3 |22.57|  0.11|i   |PS1    |Rubin LSST Fink diaSourceId=171176412461924383 SNR=9.7
+P9XK001|CCD |X05|2026-11-08T04:09:01.82Z| 35.075777| -5.552233| 0.06|  0.06|Gaia3 |22.31|  0.18|z   |PS1    |Rubin LSST Fink diaSourceId=171180792655904782 SNR=6.0
+P9XK001|CCD |X05|2026-11-11T04:07:07.53Z| 35.013544| -5.568170| 0.04|  0.04|Gaia3 |22.69|  0.08|i   |PS1    |Rubin LSST Fink diaSourceId=171193991469989934 SNR=13.5
+P9XK001|CCD |X05|2026-11-12T03:29:00.04Z| 34.993530| -5.573009| 0.04|  0.04|Gaia3 |22.48|  0.06|i   |PS1    |Rubin LSST Fink diaSourceId=171198395185627253 SNR=16.9
+P9XK001|CCD |X05|2026-11-13T03:54:39.29Z| 34.972697| -5.577875| 0.04|  0.04|Gaia3 |22.50|  0.06|i   |PS1    |Rubin LSST Fink diaSourceId=171202791190036491 SNR=17.2
+P9XK001|CCD |X05|2026-11-14T03:20:16.11Z| 34.952814| -5.582333| 0.05|  0.05|Gaia3 |22.34|  0.12|z   |PS1    |Rubin LSST Fink diaSourceId=171207188982792206 SNR=8.9
+P9XK001|CCD |X05|2026-11-15T04:20:09.78Z| 34.931732| -5.586831| 0.06|  0.06|Gaia3 |22.40|  0.15|i   |PS1    |Rubin LSST Fink diaSourceId=171211595742969860 SNR=7.2
+P9XK001|CCD |X05|2026-11-28T02:42:21.74Z| 34.683837| -5.625864| 0.05|  0.05|Gaia3 |22.48|  0.13|z   |PS1    |Rubin LSST Fink diaSourceId=171268748062752785 SNR=8.3
+P9XK001|CCD |X05|2026-12-01T02:39:24.64Z| 34.631072| -5.629948| 0.04|  0.04|Gaia3 |22.54|  0.06|i   |PS1    |Rubin LSST Fink diaSourceId=171281944096538751 SNR=17.4
+P9XK001|CCD |X05|2026-12-02T02:30:53.89Z| 34.614025| -5.630894| 0.04|  0.04|Gaia3 |22.59|  0.11|z   |PS1    |Rubin LSST Fink diaSourceId=171286337157595150 SNR=10.3
