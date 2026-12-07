@@ -33,5 +33,10 @@ results/*
 !results/precovery_3opp_orbits.json
 !results/mpc_submissions/
 !results/mpc_submissions/*
+!results/etno_nox_fingerprint.svg
+!results/mpc_distant_deep_analysis.svg
+!results/mpc_distant_deep_analysis.json
+!results/nox_nbody_constraints.svg
+!results/nox_nbody_constraints.json
 !results/feasibility_report.svg
 !results/step1_blind_scanner_report.svg

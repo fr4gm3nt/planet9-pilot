@@ -219,6 +219,10 @@ function buildCleanFrame(warpFits, stackFits, gaiaStars) {
   // Mask all Gaia DR4 stars propagated to observation epoch with realistic bright-star halo + 45-deg diffraction-spike masks!
   const mjd = header["MJD-OBS"];
   const dtGaiaYr = 1858.8795 + mjd / 365.25 - 2017.5;
+  // Seeing-adaptive mask expansion for poor-seeing frames (protects against PSF wing leakage; normal/PS1 frames unchanged)
+  const seeingPadPx = Number.isFinite(header.FWHM) && header.FWHM > 4.2
+    ? Math.min(8, (header.FWHM - 4.0) * 1.5)
+    : 0;
   let maskedStars = 0;
   let spikeStarsMasked = 0;
   for (const st of gaiaStars) {
@@ -238,6 +242,7 @@ function buildCleanFrame(warpFits, stackFits, gaiaStars) {
     else if (g < 15.5) radPx = 22;  // 5.5" halo
     else if (g < 17.5) radPx = 12;  // 3"
     else if (g < 19.5) radPx = 7.5; // 1.9"
+    if (seeingPadPx > 0 && g < 20.5) radPx += seeingPadPx;
     maskedStars++;
     const rC = Math.ceil(radPx), r2 = radPx * radPx;
     for (let y = Math.max(0, Math.floor(px.y) - rC); y <= Math.min(ny - 1, Math.ceil(px.y) + rC); y++) {
@@ -332,7 +337,7 @@ function buildCleanFrame(warpFits, stackFits, gaiaStars) {
     }
   }
 
-  return { header, nx, ny, hx, hy, mjd, validFrac: sd.validFrac, sigma: sd.sigma, maskedStars, crCount, mf, mfHalf, rawNan, skipped: false };
+  return { header, nx, ny, hx, hy, mjd, validFrac: sd.validFrac, sigma: sd.sigma, maskedStars, seeingPadPx, crCount, mf, mfHalf, rawNan, skipped: false };
 }
 
 // Measure exact CCD NaN-mask dither shift (dx, dy) between two exposures on the same night (for optical-ghost rejection!)
@@ -749,7 +754,8 @@ function main() {
       continue;
     }
     frames.push({ ...cf, depth5Sigma, rec });
-    console.log(`   Warp ${rec.index} (${rec.filter}) | MJD ${cf.mjd.toFixed(4)} | valid=${(cf.validFrac * 100).toFixed(1)}% | noise=${cf.sigma.toFixed(1)} ADU | Gaia masked=${cf.maskedStars} | CR hits=${cf.crCount}`);
+    const padNote = cf.seeingPadPx > 0 ? ` | FWHM=${cf.header.FWHM.toFixed(2)}px (+${cf.seeingPadPx.toFixed(2)}px Gaia pad)` : "";
+    console.log(`   Warp ${rec.index} (${rec.filter}) | MJD ${cf.mjd.toFixed(4)} | valid=${(cf.validFrac * 100).toFixed(1)}% | noise=${cf.sigma.toFixed(1)} ADU | Gaia masked=${cf.maskedStars}${padNote} | CR hits=${cf.crCount}`);
   }
 
   // Dynamically group frames by observing night:

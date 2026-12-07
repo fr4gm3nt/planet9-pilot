@@ -6,7 +6,7 @@
 // and runs wild_scan_run.mjs (Outer Solar System D >= 30 AU) + writes survey_ledger-compatible catalog & SVG!
 //
 // Usage:
-//   node decam_v5_archive.mjs --ra=65.08 --dec=7.69 --date-min=2025-01-01 --prefix=decam_v5_2025_taurus_ra65p08 --workdir=data_decam_v5_2025_taurus_ra65p08 [--tiles=6] [--max-frames=10] [--self-test]
+//   node decam_v5_archive.mjs --ra=65.08 --dec=7.69 --date-min=2025-01-01 --prefix=decam_v5_2025_taurus_ra65p08 --workdir=data_decam_v5_2025_taurus_ra65p08 [--tiles=6] [--max-frames=10] [--min-zp=29.0] [--max-fwhm=6.0] [--self-test]
 
 import fs from "node:fs";
 import path from "node:path";
@@ -34,6 +34,8 @@ const DATE_MAX = CLI["date-max"] || "2026-12-31";
 const MIN_EXPTIME = CLI.minexp ? Number(CLI.minexp) : 80;
 const MAX_FRAMES = CLI["max-frames"] ? Number(CLI["max-frames"]) : 10;
 const MAX_SPAN_DAYS = CLI["max-span"] ? Number(CLI["max-span"]) : 75;
+const MIN_ZP = CLI["min-zp"] !== undefined ? Number(CLI["min-zp"]) : 29.0;
+const MAX_FWHM = CLI["max-fwhm"] !== undefined ? Number(CLI["max-fwhm"]) : 6.0;
 const HDU_LIST = (CLI["hdu-list"] || "1,2,3").split(",").map(Number).filter((n) => n >= 1 && n <= 61);
 const MAX_HDU = Math.max(...HDU_LIST);
 const SIZE_PX = 960; // 4' x 4' at 0.25"/px
@@ -667,7 +669,8 @@ function verifyAstrometryAndDepth(data, nx, ny, ra0, dec0, gaiaStars) {
 function generateSkyMapSVG(catalog, outSvg) {
   const W = 900, H = 560;
   const tiles = catalog.tiles;
-  const ras = tiles.map((t) => t.ra), decs = tiles.map((t) => t.dec);
+  const ras = tiles.length ? tiles.map((t) => t.ra) : [catalog.center.ra];
+  const decs = tiles.length ? tiles.map((t) => t.dec) : [catalog.center.dec];
   const minRa = Math.min(...ras) - 0.05, maxRa = Math.max(...ras) + 0.05;
   const minDec = Math.min(...decs) - 0.05, maxDec = Math.max(...decs) + 0.05;
   const pad = { l: 75, r: 40, t: 85, b: 60 };
@@ -705,7 +708,7 @@ function generateSkyMapSVG(catalog, outSvg) {
 async function main() {
   const tStart = Date.now();
   console.log(`=== DECam v5 (2025–2026 NOIRLab Archive Streaming Hunter) ===`);
-  console.log(`Field center: RA=${FIELD_RA}°, Dec=${FIELD_DEC >= 0 ? "+" : ""}${FIELD_DEC}° | dates >= ${DATE_MIN} | minexp >= ${MIN_EXPTIME}s`);
+  console.log(`Field center: RA=${FIELD_RA}°, Dec=${FIELD_DEC >= 0 ? "+" : ""}${FIELD_DEC}° | dates >= ${DATE_MIN} | minexp >= ${MIN_EXPTIME}s | minZP >= ${MIN_ZP} | maxFWHM <= ${MAX_FWHM}px`);
 
   const allExps = await queryArchive2025(FIELD_RA, FIELD_DEC);
   console.log(`1) Found ${allExps.length} public InstCal _ooi_ exposures matching criteria.`);
@@ -742,18 +745,72 @@ async function main() {
   const allBlindDetections = [];
   const uniqueSkybot = new Map();
   const ccdsScanned = [];
+  const rejectedFrames = [];
+  const skippedCcds = [];
   let totalOrbits = 0, totalScanB = 0, totalScanC = 0, totalGhosts = 0;
+
+  const obsNight = (mjd) => Math.floor(mjd - 0.72);
 
   for (const hduIdx of HDU_LIST) {
     console.log(`\n================ PROCESSING HDU ${hduIdx} ================`);
     const tDec0 = Date.now();
-    const ccdFrames = cachedFiles.map(({ exp, cachePath }) => ({
+    const rawCcdFrames = cachedFiles.map(({ exp, cachePath }) => ({
       exp,
       fits: extractHduFromFile(cachePath, hduIdx),
     }));
-    const ccdName = String(ccdFrames[0].fits.header.EXTNAME || `HDU${hduIdx}`).trim();
+    const ccdName = String(rawCcdFrames[0].fits.header.EXTNAME || `HDU${hduIdx}`).trim();
+    console.log(`   Decompressed ${rawCcdFrames.length} frames of CCD ${ccdName} (${rawCcdFrames[0].fits.nx}x${rawCcdFrames[0].fits.ny}) in ${((Date.now() - tDec0) / 1000).toFixed(1)}s.`);
+
+    // Frame quality filter: reject cloudy/high-extinction frames (MAGZERO < MIN_ZP) and poor-seeing frames (FWHM > MAX_FWHM)
+    const ccdFrames = [];
+    let ccdRejectedCount = 0;
+    for (const frame of rawCcdFrames) {
+      const { exp, fits } = frame;
+      const zp = fits.header.MAGZERO;
+      const fwhm = fits.header.FWHM;
+      const reasons = [];
+      if (Number.isFinite(zp) && zp < MIN_ZP) {
+        reasons.push(`MAGZERO=${zp.toFixed(2)} < ${MIN_ZP}`);
+      }
+      if (Number.isFinite(fwhm) && fwhm > MAX_FWHM) {
+        reasons.push(`FWHM=${fwhm.toFixed(2)}px > ${MAX_FWHM}px`);
+      }
+      if (reasons.length > 0) {
+        ccdRejectedCount++;
+        console.log(`   ✗ Quality reject ${ccdName} ${exp.dateObs} (${exp.filter} ${exp.exptime}s, ${exp.filename}): ${reasons.join("; ")}`);
+        rejectedFrames.push({
+          ccdName,
+          hduIdx,
+          dateObs: exp.dateObs,
+          filter: exp.filter,
+          exptime: exp.exptime,
+          filename: exp.filename,
+          magzero: Number.isFinite(zp) ? Number(zp.toFixed(3)) : null,
+          fwhm: Number.isFinite(fwhm) ? Number(fwhm.toFixed(3)) : null,
+          reasons,
+        });
+        continue;
+      }
+      ccdFrames.push(frame);
+    }
+
+    const remainingNights = new Set(ccdFrames.map((f) => obsNight(f.exp.mjd))).size;
+    if (remainingNights < 3) {
+      console.log(`   Skipping CCD ${ccdName} — only ${remainingNights} distinct observing night(s) remain (${ccdFrames.length}/${rawCcdFrames.length} frames) after quality filtering (need >= 3).`);
+      skippedCcds.push({
+        ccdName,
+        hduIdx,
+        remainingNights,
+        framesKept: ccdFrames.length,
+        framesTotal: rawCcdFrames.length,
+        reason: "fewer_than_3_nights_after_quality_filter",
+      });
+      continue;
+    }
+    if (ccdRejectedCount > 0) {
+      console.log(`   Quality filter kept ${ccdFrames.length}/${rawCcdFrames.length} frames across ${remainingNights} nights for CCD ${ccdName} (rejected ${ccdRejectedCount}).`);
+    }
     ccdsScanned.push(ccdName);
-    console.log(`   Decompressed ${ccdFrames.length} frames of CCD ${ccdName} (${ccdFrames[0].fits.nx}x${ccdFrames[0].fits.ny}) in ${((Date.now() - tDec0) / 1000).toFixed(1)}s.`);
 
     // Compute exact shared CCD sky bounding box across ALL exposures!
     const boxes = ccdFrames.map(({ fits }) => {
@@ -850,18 +907,24 @@ async function main() {
         const rep = reprojectToTargetGrid(fits, t.ra, t.dec, SIZE_PX, SIZE_PX);
         if (rep.validFrac < 0.7) continue;
         const fname = `wild_warp_${String(warps.length).padStart(2, "0")}_${exp.filter}.fits`;
-        const bytes = writeFITS(path.join(tDir, fname), SIZE_PX, SIZE_PX, rep.data, {
+        const warpCards = {
           CTYPE1: "RA---TAN", CTYPE2: "DEC--TAN",
           CRVAL1: t.ra, CRVAL2: t.dec,
           CRPIX1: SIZE_PX / 2 + 0.5, CRPIX2: SIZE_PX / 2 + 0.5,
           CDELT1: -0.25 / 3600, CDELT2: 0.25 / 3600,
           "MJD-OBS": exp.mjd, EXPTIME: exp.exptime, FILTER: exp.filter,
-        });
+        };
+        if (Number.isFinite(fits.header.MAGZERO)) warpCards.MAGZERO = fits.header.MAGZERO;
+        if (Number.isFinite(fits.header.FWHM)) warpCards.FWHM = fits.header.FWHM;
+        const bytes = writeFITS(path.join(tDir, fname), SIZE_PX, SIZE_PX, rep.data, warpCards);
         if (!bestAstrom) bestAstrom = verifyAstrometryAndDepth(rep.data, SIZE_PX, SIZE_PX, t.ra, t.dec, tileGaia);
-        warps.push({
+        const warpRec = {
           index: warps.length, filter: exp.filter, mjd: exp.mjd, exptime: exp.exptime,
           file: fname, bytes, md5: exp.md5, archiveFilename: exp.filename, hduIdx, ccdName,
-        });
+        };
+        if (Number.isFinite(fits.header.MAGZERO)) warpRec.magzero = Number(fits.header.MAGZERO.toFixed(3));
+        if (Number.isFinite(fits.header.FWHM)) warpRec.fwhm = Number(fits.header.FWHM.toFixed(3));
+        warps.push(warpRec);
       }
 
       // Filter pre-fetched CCD SkyBoT entries to within 0.07 deg of this tile!
@@ -961,6 +1024,14 @@ async function main() {
       blindDetections: allBlindDetections.length,
       skybotUniqueObjects: uniqueSkybot.size,
       runtimeMin: Number(((Date.now() - tStart) / 60000).toFixed(2)),
+      qualityFilter: {
+        minZp: MIN_ZP,
+        maxFwhm: MAX_FWHM,
+        framesRejected: rejectedFrames.length,
+        ccdsSkipped: skippedCcds.length,
+        rejectedFrames,
+        skippedCcds,
+      },
     },
     tiles: tileSummaries,
     knownSkyBoTObjectsInMosaic: [...uniqueSkybot.values()],

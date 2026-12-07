@@ -1,22 +1,22 @@
 {
-  "generatedAt": "2026-12-07T07:37:34.323Z",
+  "generatedAt": "2026-12-07T12:16:58.524Z",
   "totals": {
-    "campaigns": 51,
-    "activeTileRuns": 460,
-    "uniqueTilesTotal": 451,
+    "campaigns": 56,
+    "activeTileRuns": 556,
+    "uniqueTilesTotal": 547,
     "uniqueTilesPS1": 53,
-    "uniqueTilesDECam": 398,
-    "uniqueAreaDeg2": 120.4689,
+    "uniqueTilesDECam": 494,
+    "uniqueAreaDeg2": 120.8642,
     "uniqueAreaPS1": 0.2182,
-    "uniqueAreaDECam": 1.6387,
+    "uniqueAreaDECam": 2.034,
     "uniqueAreaRubin": 118.612,
     "rubinFields": 11,
     "rubinAlertsScanned": 1558834,
     "rubinCleanOrphans": 45719,
-    "totalOrbitsTested": 1958953,
-    "cleanEngineOrbits": 1765822,
+    "totalOrbitsTested": 2324905,
+    "cleanEngineOrbits": 2131774,
     "cleanEngineConfirmedFalseAlarms": 0,
-    "uniqueSkyBoTBodies": 1158,
+    "uniqueSkyBoTBodies": 1435,
     "skybotKBOs": [
       {
         "name": "1999 RA216",
@@ -68,6 +68,20 @@
         "campaign": "decam_v5_2025_taurus_hdu16_21"
       },
       {
+        "name": "2016 SO56",
+        "objClass": "KBO>Detached",
+        "vMag": 24,
+        "helioDistAU": 45.92154318831,
+        "campaign": "decam_v5_zone1_aries_ra47p14"
+      },
+      {
+        "name": "2015 TS363",
+        "objClass": "KBO>Resonant>5:2",
+        "vMag": 23.9,
+        "helioDistAU": 35.00337834154,
+        "campaign": "decam_v5_zone1_aries_ra47p14"
+      },
+      {
         "name": "2025 YC23",
         "objClass": "KBO>SDO",
         "vMag": 23.22,
@@ -80,6 +94,13 @@
         "vMag": 22.89,
         "helioDistAU": 39.2,
         "campaign": "rubin_v61_cosmos_mega"
+      },
+      {
+        "name": "2015 BO641",
+        "objClass": "KBO>Classical>Main",
+        "vMag": 23.7,
+        "helioDistAU": 42.5,
+        "campaign": "rubin_v62_deep_cosmos"
       }
     ]
   },
@@ -829,6 +850,68 @@
       "vettingSummary": "Clean null (0 false alarms)"
     },
     {
+      "file": "decam_v5_zone1_aries_ra47p14_catalog.json",
+      "prefix": "decam_v5_zone1_aries_ra47p14",
+      "survey": "DECam 4m",
+      "version": "v5 (2025-26)",
+      "isDECam": true,
+      "isRubin": false,
+      "generatedAt": "2026-12-07T12:00:02.106Z",
+      "center": {
+        "ra": 47.06611,
+        "dec": 2.54403
+      },
+      "ecliptic": {
+        "lambda": 45.34,
+        "beta": -14.49
+      },
+      "galactic": {
+        "l": 176.39,
+        "b": -45.65
+      },
+      "tilesCompleted": 48,
+      "activeTiles": 48,
+      "orbitsTested": 162912,
+      "skybotObjects": 142,
+      "rawBlindDetections": 0,
+      "followup": null,
+      "vettingSummary": "Clean null (0 false alarms)"
+    },
+    {
+      "file": "decam_v5_zone2_taurus_ra65p63_catalog.json",
+      "prefix": "decam_v5_zone2_taurus_ra65p63",
+      "survey": "DECam 4m",
+      "version": "v5 (2025-26)",
+      "isDECam": true,
+      "isRubin": false,
+      "generatedAt": "2026-12-07T12:10:01.515Z",
+      "center": {
+        "ra": 65.55691,
+        "dec": 10.53284
+      },
+      "ecliptic": {
+        "lambda": 65.53,
+        "beta": -10.85
+      },
+      "galactic": {
+        "l": 183.88,
+        "b": -26.55
+      },
+      "tilesCompleted": 48,
+      "activeTiles": 48,
+      "orbitsTested": 203040,
+      "skybotObjects": 134,
+      "rawBlindDetections": 1,
+      "followup": {
+        "file": "followup_decam_v5_zone2_taurus_ra65p63.json",
+        "totalChecked": 1,
+        "counts": {
+          "LIKELY_NOISE_OR_ARTIFACT": 1
+        }
+      },
+      "vettingSummary": "1× LIKELY NOISE OR ARTIFACT"
+    },
+    {
       "file": "mosaic_catalog.json",
       "prefix": "mosaic",
       "survey": "Pan-STARRS1",
@@ -1456,6 +1539,102 @@
       "rawBlindDetections": 5,
       "followup": null,
       "vettingSummary": "3 UNCAT KBOs (10n/6n/4n, 35-42 AU) + known 2015 TQ454; 0 FAs!"
+    },
+    {
+      "file": "rubin_v62_deep_cosmos_rubin_catalog.json",
+      "prefix": "rubin_v62_deep_cosmos",
+      "survey": "Vera Rubin 8.4m",
+      "version": "v6 (Pilot)",
+      "isDECam": false,
+      "isRubin": true,
+      "generatedAt": "2026-12-07T08:02:51.928Z",
+      "center": {
+        "ra": 150.11,
+        "dec": 2.21
+      },
+      "ecliptic": {
+        "lambda": 151.41,
+        "beta": -9.36
+      },
+      "galactic": {
+        "l": 236.81,
+        "b": 42.12
+      },
+      "areaDeg2": 11.013,
+      "rubinAlerts": 389152,
+      "rubinOrphans": 62508,
+      "rubinNights": 48,
+      "tilesCompleted": 19,
+      "activeTiles": 19,
+      "orbitsTested": 5440516,
+      "skybotObjects": 0,
+      "rawBlindDetections": 9,
+      "followup": null,
+      "vettingSummary": "9 candidate(s)"
+    },
+    {
+      "file": "rubin_v62_deep_ecdfs_rubin_catalog.json",
+      "prefix": "rubin_v62_deep_ecdfs",
+      "survey": "Vera Rubin 8.4m",
+      "version": "v6 (Pilot)",
+      "isDECam": false,
+      "isRubin": true,
+      "generatedAt": "2026-12-07T07:57:16.396Z",
+      "center": {
+        "ra": 53.12,
+        "dec": -28.1
+      },
+      "ecliptic": {
+        "lambda": 40.99,
+        "beta": -45.46
+      },
+      "galactic": {
+        "l": 224.07,
+        "b": -54.48
+      },
+      "areaDeg2": 11.013,
+      "rubinAlerts": 177704,
+      "rubinOrphans": 27392,
+      "rubinNights": 44,
+      "tilesCompleted": 19,
+      "activeTiles": 19,
+      "orbitsTested": 1192499,
+      "skybotObjects": 0,
+      "rawBlindDetections": 1,
+      "followup": null,
+      "vettingSummary": "1 candidate(s)"
+    },
+    {
+      "file": "rubin_v62_deep_xmmlss_rubin_catalog.json",
+      "prefix": "rubin_v62_deep_xmmlss",
+      "survey": "Vera Rubin 8.4m",
+      "version": "v6 (Pilot)",
+      "isDECam": false,
+      "isRubin": true,
+      "generatedAt": "2026-12-07T07:47:45.619Z",
+      "center": {
+        "ra": 35.71,
+        "dec": -4.75
+      },
+      "ecliptic": {
+        "lambda": 31.75,
+        "beta": -17.9
+      },
+      "galactic": {
+        "l": 171.21,
+        "b": -58.77
+      },
+      "areaDeg2": 11.013,
+      "rubinAlerts": 16470,
+      "rubinOrphans": 4062,
+      "rubinNights": 17,
+      "tilesCompleted": 19,
+      "activeTiles": 19,
+      "orbitsTested": 26063,
+      "skybotObjects": 0,
+      "rawBlindDetections": 5,
+      "followup": null,
+      "vettingSummary": "5 candidate(s)"
     },
     {
       "file": "rubin_v6_cosmos_rubin_catalog.json",
