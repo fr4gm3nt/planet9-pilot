@@ -1,24 +1,24 @@
 {
-  "generatedAt": "2026-12-07T19:42:44.733Z",
+  "generatedAt": "2026-12-07T22:06:28.761Z",
   "totals": {
     "campaigns": 64,
-    "activeTileRuns": 674,
-    "uniqueTilesTotal": 665,
+    "activeTileRuns": 655,
+    "uniqueTilesTotal": 627,
     "uniqueTilesPS1": 53,
-    "uniqueTilesDECam": 494,
+    "uniqueTilesDECam": 456,
     "uniqueTilesCFHT": 118,
-    "uniqueAreaDeg2": 121.35,
+    "uniqueAreaDeg2": 121.1936,
     "uniqueAreaPS1": 0.2182,
-    "uniqueAreaDECam": 2.034,
+    "uniqueAreaDECam": 1.8775,
     "uniqueAreaCFHT": 0.4858,
     "uniqueAreaRubin": 118.612,
     "rubinFields": 11,
     "rubinAlertsScanned": 1558834,
     "rubinCleanOrphans": 45719,
-    "totalOrbitsTested": 2848797,
-    "cleanEngineOrbits": 2655666,
+    "totalOrbitsTested": 2775115,
+    "cleanEngineOrbits": 2581984,
     "cleanEngineConfirmedFalseAlarms": 0,
-    "uniqueSkyBoTBodies": 1891,
+    "uniqueSkyBoTBodies": 1873,
     "skybotKBOs": [
       {
         "name": "1999 RA216",
@@ -111,11 +111,11 @@
       "file": "cfht_areaA_core_ra92p27_N_catalog.json",
       "prefix": "cfht_areaA_core_ra92p27_N",
       "survey": "CFHT 3.6m",
-      "version": "v1 (SODA)",
+      "version": "v2 (WCS-fix)",
       "isDECam": false,
       "isCFHT": true,
       "isRubin": false,
-      "generatedAt": "2026-12-07T16:16:32.759Z",
+      "generatedAt": "2026-12-07T19:52:36.620Z",
       "center": {
         "ra": 92.2702,
         "dec": 24.60565
@@ -132,9 +132,9 @@
       "activeTiles": 14,
       "orbitsTested": 66248,
       "skybotObjects": 65,
-      "rawBlindDetections": 65,
+      "rawBlindDetections": 51,
       "followup": null,
-      "vettingSummary": "Pre-WCS-fix N block: Scan C=0, top-10 Scan B rejected on N3 (re-scan candidate)"
+      "vettingSummary": "v2 WCS-fixed N block: Scan C=0; all 51/51 Scan B audited on raw N3 + 3x3 matrix (0 real; SkyBoT 64σ)"
     },
     {
       "file": "cfht_areaA_core_ra92p27_S_catalog.json",
@@ -256,11 +256,11 @@
       "file": "cfht_areaA_taurus_ra78p06_N_catalog.json",
       "prefix": "cfht_areaA_taurus_ra78p06_N",
       "survey": "CFHT 3.6m",
-      "version": "v1 (SODA)",
+      "version": "v2 (WCS-fix)",
       "isDECam": false,
       "isCFHT": true,
       "isRubin": false,
-      "generatedAt": "2026-12-07T16:17:18.596Z",
+      "generatedAt": "2026-12-07T19:52:18.107Z",
       "center": {
         "ra": 78.08669,
         "dec": 19.24237
@@ -277,9 +277,9 @@
       "activeTiles": 14,
       "orbitsTested": 60872,
       "skybotObjects": 97,
-      "rawBlindDetections": 2,
+      "rawBlindDetections": 7,
       "followup": null,
-      "vettingSummary": "Pre-WCS-fix N block: 2 Scan B rejected on raw 4-night frames (caught WCS bug!)"
+      "vettingSummary": "v2 WCS-fixed N block: Scan C=0, 7/7 Scan B rejected by 4x4 static matrix (0 real; SkyBoT 46σ)"
     },
     {
       "file": "cfht_areaA_taurus_ra78p06_S_catalog.json",
@@ -967,30 +967,30 @@
       "file": "decam_v5_2025_taurus_6ccd_ra65p08_catalog.json",
       "prefix": "decam_v5_2025_taurus_6ccd_ra65p08",
       "survey": "DECam 4m",
-      "version": "v5 (2025-26)",
+      "version": "v5.2 (WCS-fix)",
       "isDECam": true,
       "isCFHT": false,
       "isRubin": false,
-      "generatedAt": "2026-12-06T14:25:30.921Z",
+      "generatedAt": "2026-12-07T22:01:11.381Z",
       "center": {
-        "ra": 64.99138,
-        "dec": 8.41677
+        "ra": 65.06983,
+        "dec": 8.55358
       },
       "ecliptic": {
-        "lambda": 64.6,
-        "beta": -12.84
+        "lambda": 64.7,
+        "beta": -12.72
       },
       "galactic": {
-        "l": 185.4,
-        "b": -28.27
+        "l": 185.32,
+        "b": -28.13
       },
       "tilesCompleted": 48,
-      "activeTiles": 48,
-      "orbitsTested": 203040,
-      "skybotObjects": 155,
-      "rawBlindDetections": 0,
+      "activeTiles": 37,
+      "orbitsTested": 156510,
+      "skybotObjects": 143,
+      "rawBlindDetections": 5,
       "followup": null,
-      "vettingSummary": "Clean null (0 false alarms)"
+      "vettingSummary": "v5.2 WCS-fixed: 37/48 tiles, 156.5k Scan C orbits; 5/5 audited on raw 2025 DECam 4x4 matrix (0 real; LS-DR10 neg-hole fixed)"
     },
     {
       "file": "decam_v5_2025_taurus_hdu10_15_catalog.json",
@@ -1112,14 +1112,14 @@
       "file": "decam_v5_zone1_aries_ra47p14_catalog.json",
       "prefix": "decam_v5_zone1_aries_ra47p14",
       "survey": "DECam 4m",
-      "version": "v5 (2025-26)",
+      "version": "v5.2 (WCS-fix)",
       "isDECam": true,
       "isCFHT": false,
       "isRubin": false,
-      "generatedAt": "2026-12-07T12:00:02.106Z",
+      "generatedAt": "2026-12-07T21:11:43.296Z",
       "center": {
         "ra": 47.06611,
-        "dec": 2.54403
+        "dec": 2.54355
       },
       "ecliptic": {
         "lambda": 45.34,
@@ -1130,12 +1130,12 @@
         "b": -45.65
       },
       "tilesCompleted": 48,
-      "activeTiles": 48,
-      "orbitsTested": 162912,
-      "skybotObjects": 142,
+      "activeTiles": 40,
+      "orbitsTested": 135760,
+      "skybotObjects": 128,
       "rawBlindDetections": 0,
       "followup": null,
-      "vettingSummary": "Clean null (0 false alarms)"
+      "vettingSummary": "v5.2 WCS-fixed: 40/48 tiles, 135.8k Scan C orbits, 0 FAs (clean null; FWHM=7.76px rejected)"
     },
     {
       "file": "decam_v5_zone2_taurus_ra65p63_catalog.json",

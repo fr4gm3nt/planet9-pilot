@@ -887,6 +887,16 @@ async function main() {
       for (const flt of filtersUsed) {
         const st = await fetchLSDR10Stack(t.ra, t.dec, SIZE_PX, flt);
         if (st) {
+          // Guard against negative background holes/defects in LS-DR10 stacks (which invert into fake positive peaks!)
+          const sample = [];
+          for (let k = 0; k < st.data.length; k += 17) if (Number.isFinite(st.data[k])) sample.push(st.data[k]);
+          if (sample.length > 50) {
+            sample.sort((a, b) => a - b);
+            const sMed = sample[sample.length >> 1];
+            const sSig = sample.map((v) => Math.abs(v - sMed)).sort((a, b) => a - b)[sample.length >> 1] * 1.4826;
+            const negCut = sMed - 3.5 * Math.max(sSig, 1e-6);
+            for (let k = 0; k < st.data.length; k++) if (st.data[k] < negCut) st.data[k] = NaN;
+          }
           const fname = `wild_stack_${flt}.fits`;
           writeFITS(path.join(tDir, fname), SIZE_PX, SIZE_PX, st.data, {
             CTYPE1: "RA---TAN", CTYPE2: "DEC--TAN",
@@ -1007,7 +1017,7 @@ async function main() {
   const catalog = {
     prefix: PREFIX,
     survey: "DECam_Archive_v5",
-    version: "v5.1-2025",
+    version: "v5.2-wcsfixed",
     ccdsScanned,
     generatedAt: new Date().toISOString(),
     center: { ra: Number(meanRa.toFixed(5)), dec: Number(meanDec.toFixed(5)) },

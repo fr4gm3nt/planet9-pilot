@@ -369,7 +369,7 @@ function main() {
         file,
         prefix: meta.prefix,
         survey: meta.survey,
-        version: cat.version === "v2-soda-wcsfixed" ? "v2 (WCS-fix)" : meta.version,
+        version: cat.version === "v2-soda-wcsfixed" ? "v2 (WCS-fix)" : (cat.version === "v5.2-wcsfixed" ? "v5.2 (WCS-fix)" : meta.version),
         isDECam: false,
         isRubin: true,
         generatedAt: cat.generatedAt,
@@ -427,13 +427,15 @@ function main() {
     else if (meta.prefix === "decam_v5_2025_leovirgo300s_6ccd_ra168p68") vettingSummary = "Audited: UTC-midnight split on 1700-2577σ star wings (fixed!)";
     else if (meta.prefix === "decam_v5_2025_taurus_hdu10_15") vettingSummary = "Audited on raw FITS: 0 real (neg. LS-DR10 sub / unmasked S15)";
     else if (meta.prefix === "decam_v5_2025_taurus_hdu16_21") vettingSummary = "Audited: 0 real (unmasked Gaia-timeout S8 tile)";
+    else if (meta.prefix === "decam_v5_zone1_aries_ra47p14") vettingSummary = "v5.2 WCS-fixed: 40/48 tiles, 135.8k Scan C orbits, 0 FAs (clean null; FWHM=7.76px rejected)";
+    else if (meta.prefix === "decam_v5_2025_taurus_6ccd_ra65p08") vettingSummary = "v5.2 WCS-fixed: 37/48 tiles, 156.5k Scan C orbits; 5/5 audited on raw 2025 DECam 4x4 matrix (0 real; LS-DR10 neg-hole fixed)";
     else if (meta.prefix === "decam_v5_zone2_taurus_ra65p63") vettingSummary = "Audited on raw S31: G=18.4 star wing on FWHM=6.78px frame (fixed!)";
     else if (meta.prefix === "cfht_areaA_core_ra92p27") vettingSummary = "v2 WCS-fixed: Scan C + top-15 Scan B audited on raw N1-N3 (0 real; SkyBoT 2000 UR45 55σ)";
     else if (meta.prefix === "cfht_areaA_core_ra92p27_S") vettingSummary = "v2 WCS-fixed S block: Scan C=0; all 59/59 Scan B audited on raw N3 + 3x3 matrix (0 real)";
     else if (meta.prefix === "cfht_areaA_taurus_ra78p06") vettingSummary = "v2 WCS-fixed: Scan C=0, 2 Scan B rejected by 4x4 static matrix (0 real; SkyBoT 2010 VB251 20σ)";
     else if (meta.prefix === "cfht_areaA_taurus_ra78p06_S") vettingSummary = "v2 WCS-fixed S block: Scan C=0, 3/3 Scan B rejected by 4x4 static matrix (0 real; SkyBoT V=24.7!)";
-    else if (meta.prefix === "cfht_areaA_core_ra92p27_N") vettingSummary = "Pre-WCS-fix N block: Scan C=0, top-10 Scan B rejected on N3 (re-scan candidate)";
-    else if (meta.prefix === "cfht_areaA_taurus_ra78p06_N") vettingSummary = "Pre-WCS-fix N block: 2 Scan B rejected on raw 4-night frames (caught WCS bug!)";
+    else if (meta.prefix === "cfht_areaA_core_ra92p27_N") vettingSummary = "v2 WCS-fixed N block: Scan C=0; all 51/51 Scan B audited on raw N3 + 3x3 matrix (0 real; SkyBoT 64σ)";
+    else if (meta.prefix === "cfht_areaA_taurus_ra78p06_N") vettingSummary = "v2 WCS-fixed N block: Scan C=0, 7/7 Scan B rejected by 4x4 static matrix (0 real; SkyBoT 46σ)";
     else if (meta.prefix === "cfht_areaA_gem_ra97p85") vettingSummary = "Audited on 3 raw CFHT nights (+0.3/-0.2/-0.9σ empty sky; 1.48\" 2009 WCS jitter)";
     else if (fu) {
       const parts = Object.entries(fu.counts).map(([k, v]) => `${v}× ${k.replace(/_/g, " ")}`);
@@ -446,7 +448,7 @@ function main() {
       file,
       prefix: meta.prefix,
       survey: meta.survey,
-      version: cat.version === "v2-soda-wcsfixed" ? "v2 (WCS-fix)" : meta.version,
+      version: cat.version === "v2-soda-wcsfixed" ? "v2 (WCS-fix)" : (cat.version === "v5.2-wcsfixed" ? "v5.2 (WCS-fix)" : meta.version),
       isDECam: meta.isDECam,
       isCFHT: meta.isCFHT,
       isRubin: false,
