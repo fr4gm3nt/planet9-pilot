@@ -40,3 +40,4 @@ results/*
 !results/nox_nbody_constraints.json
 !results/feasibility_report.svg
 !results/step1_blind_scanner_report.svg
+!results/cfht_inventory_*.json
