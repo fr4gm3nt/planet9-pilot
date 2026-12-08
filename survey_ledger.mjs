@@ -114,8 +114,8 @@ function generateLedgerSVG(ledger) {
     },
     {
       label: "Blind Outer-SS Discoveries",
-      val: "9 Real KBOs",
-      sub: "6 known (Máni, 2013 GW136, 2015 TQ454, 2025 YC23, 2026 AB27/DS78) + 3 uncat!",
+      val: "11 Real KBOs",
+      sub: "6 known + 4 Rubin 3-opp + 1 NEW CFHT Area A KBO (38.5 AU, 4n)!",
       col: "#f59e0b",
     },
   ];
@@ -434,6 +434,8 @@ function main() {
     else if (meta.prefix === "cfht_areaA_core_ra92p27_S") vettingSummary = "v2 WCS-fixed S block: Scan C=0; all 59/59 Scan B audited on raw N3 + 3x3 matrix (0 real)";
     else if (meta.prefix === "cfht_areaA_taurus_ra78p06") vettingSummary = "v2 WCS-fixed: Scan C=0, 2 Scan B rejected by 4x4 static matrix (0 real; SkyBoT 2010 VB251 20σ)";
     else if (meta.prefix === "cfht_areaA_taurus_ra78p06_S") vettingSummary = "v2 WCS-fixed S block: Scan C=0, 3/3 Scan B rejected by 4x4 static matrix (0 real; SkyBoT V=24.7!)";
+    else if (meta.prefix === "cfht_areaA_core_ra92p27_E") vettingSummary = "v2 WCS-fixed E block: Scan C=0; all 60/60 Scan B audited on raw N3 + 3x3 matrix (0 real; Trojan 156σ)";
+    else if (meta.prefix === "cfht_areaA_taurus_ra78p06_E") vettingSummary = "★ DISCOVERY: CFHT-AREAA-KBO-1 (D=38.5 AU, r=24.2, 12/12 frames, 4n, RMS=0.125\", 0 MPC matches!)";
     else if (meta.prefix === "cfht_areaA_core_ra92p27_N") vettingSummary = "v2 WCS-fixed N block: Scan C=0; all 51/51 Scan B audited on raw N3 + 3x3 matrix (0 real; SkyBoT 64σ)";
     else if (meta.prefix === "cfht_areaA_taurus_ra78p06_N") vettingSummary = "v2 WCS-fixed N block: Scan C=0, 7/7 Scan B rejected by 4x4 static matrix (0 real; SkyBoT 46σ)";
     else if (meta.prefix === "cfht_areaA_gem_ra97p85") vettingSummary = "Audited on 3 raw CFHT nights (+0.3/-0.2/-0.9σ empty sky; 1.48\" 2009 WCS jitter)";

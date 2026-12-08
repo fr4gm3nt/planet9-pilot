@@ -1,24 +1,24 @@
 {
-  "generatedAt": "2026-12-07T22:06:28.761Z",
+  "generatedAt": "2026-12-07T23:17:39.330Z",
   "totals": {
-    "campaigns": 64,
-    "activeTileRuns": 655,
-    "uniqueTilesTotal": 627,
+    "campaigns": 66,
+    "activeTileRuns": 687,
+    "uniqueTilesTotal": 659,
     "uniqueTilesPS1": 53,
     "uniqueTilesDECam": 456,
-    "uniqueTilesCFHT": 118,
-    "uniqueAreaDeg2": 121.1936,
+    "uniqueTilesCFHT": 150,
+    "uniqueAreaDeg2": 121.3253,
     "uniqueAreaPS1": 0.2182,
     "uniqueAreaDECam": 1.8775,
-    "uniqueAreaCFHT": 0.4858,
+    "uniqueAreaCFHT": 0.6176,
     "uniqueAreaRubin": 118.612,
     "rubinFields": 11,
     "rubinAlertsScanned": 1558834,
     "rubinCleanOrphans": 45719,
-    "totalOrbitsTested": 2775115,
-    "cleanEngineOrbits": 2581984,
+    "totalOrbitsTested": 2920395,
+    "cleanEngineOrbits": 2727264,
     "cleanEngineConfirmedFalseAlarms": 0,
-    "uniqueSkyBoTBodies": 1873,
+    "uniqueSkyBoTBodies": 1910,
     "skybotKBOs": [
       {
         "name": "1999 RA216",
@@ -107,6 +107,35 @@
     ]
   },
   "campaigns": [
+    {
+      "file": "cfht_areaA_core_ra92p27_E_catalog.json",
+      "prefix": "cfht_areaA_core_ra92p27_E",
+      "survey": "CFHT 3.6m",
+      "version": "v2 (WCS-fix)",
+      "isDECam": false,
+      "isCFHT": true,
+      "isRubin": false,
+      "generatedAt": "2026-12-07T22:47:44.433Z",
+      "center": {
+        "ra": 92.5502,
+        "dec": 24.33565
+      },
+      "ecliptic": {
+        "lambda": 92.32,
+        "beta": 0.92
+      },
+      "galactic": {
+        "l": 186.73,
+        "b": 2.45
+      },
+      "tilesCompleted": 16,
+      "activeTiles": 16,
+      "orbitsTested": 75712,
+      "skybotObjects": 80,
+      "rawBlindDetections": 60,
+      "followup": null,
+      "vettingSummary": "v2 WCS-fixed E block: Scan C=0; all 60/60 Scan B audited on raw N3 + 3x3 matrix (0 real; Trojan 156σ)"
+    },
     {
       "file": "cfht_areaA_core_ra92p27_N_catalog.json",
       "prefix": "cfht_areaA_core_ra92p27_N",
@@ -251,6 +280,35 @@
       "rawBlindDetections": 1,
       "followup": null,
       "vettingSummary": "Audited on 3 raw CFHT nights (+0.3/-0.2/-0.9σ empty sky; 1.48\" 2009 WCS jitter)"
+    },
+    {
+      "file": "cfht_areaA_taurus_ra78p06_E_catalog.json",
+      "prefix": "cfht_areaA_taurus_ra78p06_E",
+      "survey": "CFHT 3.6m",
+      "version": "v2 (WCS-fix)",
+      "isDECam": false,
+      "isCFHT": true,
+      "isRubin": false,
+      "generatedAt": "2026-12-07T22:47:25.768Z",
+      "center": {
+        "ra": 78.36669,
+        "dec": 18.97237
+      },
+      "ecliptic": {
+        "lambda": 78.98,
+        "beta": -4.02
+      },
+      "galactic": {
+        "l": 184.39,
+        "b": -11.58
+      },
+      "tilesCompleted": 16,
+      "activeTiles": 16,
+      "orbitsTested": 69568,
+      "skybotObjects": 69,
+      "rawBlindDetections": 2,
+      "followup": null,
+      "vettingSummary": "★ DISCOVERY: CFHT-AREAA-KBO-1 (D=38.5 AU, r=24.2, 12/12 frames, 4n, RMS=0.125\", 0 MPC matches!)"
     },
     {
       "file": "cfht_areaA_taurus_ra78p06_N_catalog.json",
