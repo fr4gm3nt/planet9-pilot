@@ -6,7 +6,12 @@
    "decMin": -45,
    "decMax": 45,
    "maxEclLat": 20,
-   "date": "2026-12-08T22:16:28.194Z"
+   "minExp": 60,
+   "motionMinExps": 3,
+   "motionMinSpanH": 1.5,
+   "epochMinExps": 2,
+   "pairMaxDays": 30,
+   "date": "2026-12-08T22:33:39.231Z"
   },
   "exposures": 159774,
   "fields": 14786,

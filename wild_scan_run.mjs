@@ -33,6 +33,8 @@ const SELF_TEST = CLI.flags.has("selfTest");
 const NULL_TEST = CLI.flags.has("nullTest");
 const NULL_SEED = CLI["null-seed"] !== undefined ? Number(CLI["null-seed"]) : 12345;
 // Scan C compute budget (number of 3D trial orbits). Over budget -> nearest distances are dropped and coverage.complete=false.
+// Coarse local maxima per trial orbit passed to full-resolution vetting.
+const COARSE_MAX_PEAKS = CLI["coarse-max-peaks"] !== undefined ? Number(CLI["coarse-max-peaks"]) : 30;
 const MAX_TRIALS_C = CLI["max-trials-c"] !== undefined ? Number(CLI["max-trials-c"]) : 5000;
 
 const DEG = Math.PI / 180;
@@ -328,6 +330,12 @@ function buildCleanFrame(warpFits, stackFits, gaiaStars) {
 
   // Sharp cosmic-ray cleaner (single-pixel / 2-pixel spikes > 7 sigma whose r=2..3 ring is quiet)
   const sdPre = robustStatsFast(diff);
+  // r=2 ring/peak of a real Gaussian PSF is exp(-2/sp^2): 0.58 for PS1 (FWHM~4.5 px) but only 0.17-0.29 for CFHT
+  // (FWHM 2.5-3 px), so the fixed 0.16 median cut masked bright CFHT point sources as cosmic rays. Narrow PSFs: cut at
+  // 40% of the PSF ratio on the ring's 75th percentile (robust to sub-pixel centring); PS1-like PSFs unchanged.
+  const crRingCut = Number.isFinite(header.FWHM) && header.FWHM > 0
+    ? Math.min(0.16, 0.4 * Math.exp(-2 / (header.FWHM / 2.3548) ** 2)) : 0.16;
+  const crRingQ = crRingCut < 0.16 ? 0.75 : 0.5;
   let crCount = 0;
   const crHits = [];
   for (let y = 2; y < ny - 2; y++) {
@@ -342,8 +350,8 @@ function buildCleanFrame(warpFits, stackFits, gaiaStars) {
       ].filter((u) => Number.isFinite(u));
       if (ring.length >= 4) {
         ring.sort((a, b) => a - b);
-        const rMed = ring[Math.floor(ring.length / 2)];
-        if ((rMed - sdPre.median) < 0.16 * (v - sdPre.median)) {
+        const rMed = ring[Math.floor(ring.length * crRingQ)];
+        if ((rMed - sdPre.median) < crRingCut * (v - sdPre.median)) {
           crHits.push([x, y]);
         }
       }
@@ -367,6 +375,13 @@ function buildCleanFrame(warpFits, stackFits, gaiaStars) {
 
   // Fast separable 2D Gaussian matched filter (sigma = 1.9 px -> 1D horizontal then 1D vertical!)
   const mf = separableMatchedFilter(zImg, nx, ny, 1.9);
+  // Matched-filter peak (sigma units) per unit flux of a Gaussian PSF (FWHM header, px) in MAGZERO units:
+  // sum(PSF*k)/sqrt(sum k^2) = F * sk^2 / ((sp^2 + sk^2) * sqrt(pi) * sk), then / pixel sigma / MF MAD renormalization.
+  // ponytail: Gaussian PSF, 1.9 px kernel fixed (mismatch loss is inside this factor, so magnitudes stay unbiased).
+  const sp = header.FWHM / 2.3548, sk = 1.9;
+  const mfPerFlux = Number.isFinite(header.MAGZERO) && Number.isFinite(header.FWHM) && header.FWHM > 0
+    ? (sk * sk) / ((sp * sp + sk * sk) * Math.sqrt(Math.PI) * sk) / sd.sigma / mf.normSigma
+    : null;
   // 2x downsampled map (480x480, 0.5"/px) using local 2x2 max for fast lossless coarse blind search
   const hx = nx >> 1, hy = ny >> 1;
   const mfHalf = new Float32Array(hx * hy);
@@ -382,7 +397,7 @@ function buildCleanFrame(warpFits, stackFits, gaiaStars) {
     }
   }
 
-  return { header, nx, ny, hx, hy, mjd, validFrac: sd.validFrac, sigma: sd.sigma, maskedStars, seeingPadPx, crCount, mf, mfHalf, rawNan, skipped: false };
+  return { header, nx, ny, hx, hy, mjd, validFrac: sd.validFrac, sigma: sd.sigma, mfPerFlux, maskedStars, seeingPadPx, crCount, mf, mfHalf, rawNan, skipped: false };
 }
 
 // Measure exact CCD NaN-mask dither shift (dx, dy) between two exposures on the same night (for optical-ghost rejection!)
@@ -462,6 +477,7 @@ function separableMatchedFilter(zImg, nx, ny, sigma = 1.9) {
   // Empirical MAD normalization
   const st = robustStatsFast(out, 11);
   for (let i = 0; i < nx * ny; i++) if (Number.isFinite(out[i])) out[i] = (out[i] - st.median) / st.sigma;
+  out.normSigma = st.sigma; // needed to convert MF sigma back to flux (buildCleanFrame mfPerFlux)
   return out;
 }
 
@@ -677,7 +693,14 @@ function vetFullRes(frames, shifts, x0, y0, minLoo = 5.5, requireThreeNights = f
   const medSingle = [...valid].sort((a, b) => a - b)[Math.floor(valid.length / 2)];
   // Unmeasured depth -> no magnitude (never invent a default depth).
   const depth5 = frames[0].depth5Sigma;
-  const approxRmag = depth5 == null ? null : depth5 - 2.5 * Math.log10(Math.max(0.2, medSingle) / 5.0);
+  // Preferred: per-frame flux = MF peak / mfPerFlux in MAGZERO units, magnitude of the median flux.
+  // Fallback (no MAGZERO/FWHM): single-exposure 5-sigma depth scaling.
+  const fluxes = frames.every((f) => f.mfPerFlux)
+    ? perFrame.map((v, k) => (v == null ? null : v / frames[k].mfPerFlux)).filter((v) => v != null).sort((a, b) => a - b)
+    : null;
+  const medFlux = fluxes ? fluxes[fluxes.length >> 1] : null;
+  const approxRmag = fluxes ? (medFlux > 0 ? frames[0].header.MAGZERO - 2.5 * Math.log10(medFlux) : null)
+    : depth5 == null ? null : depth5 - 2.5 * Math.log10(Math.max(0.2, medSingle) / 5.0);
   // Record anchor position at last frame (for shared-anchor deduplication across different trial distances!)
   const lastShift = shifts[shifts.length - 1];
   return {
@@ -724,13 +747,15 @@ function scanShiftsCoarse(frames, shifts, coarseLooThresh = 6.2) {
     }
   }
   if (peaks.length === 0) return [];
-  // Keep top local maxima separated by >= 10 px
+  // Keep top local maxima separated by >= 12 px. The cap was 6: on real CFHT tiles single-night static residuals
+  // (LOO 15-60) filled all 6 slots and crowded out a real LOO~9 mover. They die in vetFullRes, so keep more.
+  // ponytail: plain cap raise; a leave-one-night-out coarse statistic would be the principled fix.
   peaks.sort((a, b) => b.loo - a.loo);
   const kept = [];
   for (const p of peaks) {
     if (!kept.some((k) => Math.hypot(k.x - p.x, k.y - p.y) < 12)) {
       kept.push(p);
-      if (kept.length >= 6) break;
+      if (kept.length >= COARSE_MAX_PEAKS) break;
     }
   }
   return kept;
@@ -795,10 +820,9 @@ export function trialsForNHalf(nHalf) {
   return n;
 }
 
-// Distance grid uniform in 1/D, computed from the actual epochs: the parallax-trajectory difference between adjacent
-// distances is <= maxErrPx after removing its constant+linear-in-time part (absorbed by the start pixel and velocity grid).
-// ponytail: small-angle tangent-plane model; radial (scale) term and gravity difference between neighbours ignored.
-export function distanceGridForArc(mjds, raDeg, decDeg, dMin, dMax, maxErrPx = 2.0, pxArcsec = 0.25) {
+// Tangent-plane projection of Earth's heliocentric motion over the arc: linear rate L (AU/yr, East/North) and the
+// worst residual (AU) after removing constant + linear-in-time parts.
+function earthArcFit(mjds, raDeg, decDeg) {
   const { eEast, eNorth } = skyBasis(raDeg, decDeg);
   const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const pts = mjds.map((m) => { const E = earthHeliocentricEQ(m); return { t: m - mjds[0], e: dot(E, eEast), n: dot(E, eNorth) }; });
@@ -807,36 +831,90 @@ export function distanceGridForArc(mjds, raDeg, decDeg, dMin, dMax, maxErrPx = 2
   const fit = (k) => {
     const m = pts.reduce((a, p) => a + p[k], 0) / N;
     const b = stt > 0 ? pts.reduce((a, p) => a + (p.t - mt) * (p[k] - m), 0) / stt : 0;
-    return pts.map((p) => p[k] - (m + b * (p.t - mt)));
+    return { b: b * DAYS_PER_YR, res: pts.map((p) => p[k] - (m + b * (p.t - mt))) };
   };
-  const re = fit("e"), rn = fit("n");
-  const resAU = Math.max(...re.map((v, i) => Math.hypot(v, rn[i]))); // trajectory residual per unit Delta(1/D) [AU -> rad]
-  const dInv = (maxErrPx * pxArcsec) / RAD_TO_ARCSEC / Math.max(resAU, 1e-12);
+  const fe = fit("e"), fn = fit("n");
+  return { L: [fe.b, fn.b], resAU: Math.max(...fe.res.map((v, i) => Math.hypot(v, fn.res[i]))) };
+}
+
+// Short-arc (D, v) degeneracy: the sky track of (D, v) is matched at distance Dg by v_g = L + (v - L) * Dg / D
+// (L = Earth's linear tangent-plane rate). Inverting gives the velocity implied at any D for a detection (Dg, v_g).
+export function impliedVelocity(L, Dg, vg, D) {
+  return [L[0] + (vg[0] - L[0]) * (D / Dg), L[1] + (vg[1] - L[1]) * (D / Dg)];
+}
+
+// Distance estimate for a detection found at grid distance Dg with velocity vg: the D in [dMin, dMax] where the
+// implied heliocentric tangential speed is smallest (the classic "v=0" short-arc distance), plus the D range on which
+// the implied speed stays below the bound-orbit cap 1.3 * 2pi / sqrt(D). ponytail: linear-in-time degeneracy only.
+export function distanceFromRate(L, Dg, vg, dMin, dMax) {
+  let best = null, lo = null, hi = null;
+  for (let inv = 1 / dMin; inv >= 1 / dMax - 1e-12; inv -= (1 / dMin - 1 / dMax) / 400) {
+    const D = 1 / inv, v = impliedVelocity(L, Dg, vg, D), sp = Math.hypot(v[0], v[1]);
+    if (!best || sp < best.sp) best = { D, v, sp };
+    if (sp <= 1.3 * ((2 * Math.PI) / Math.sqrt(D))) { lo = lo == null ? D : Math.min(lo, D); hi = hi == null ? D : Math.max(hi, D); }
+  }
+  return { D: best.D, v: best.v, range: lo == null ? null : [lo, hi] };
+}
+
+// Distance grid uniform in 1/D, computed from the actual epochs: the parallax-trajectory difference between adjacent
+// distances is <= maxErrPx after removing its constant+linear-in-time part. The linear part is NOT free: it is
+// absorbed only because planScanC widens each distance's velocity set along L (see scanCVelocities).
+// ponytail: small-angle tangent-plane model; radial (scale) term and gravity difference between neighbours ignored.
+export function distanceGridForArc(mjds, raDeg, decDeg, dMin, dMax, maxErrPx = 2.0, pxArcsec = 0.25, maxRatio = 1.6) {
+  const { resAU } = earthArcFit(mjds, raDeg, decDeg);
+  const dInvRes = (maxErrPx * pxArcsec) / RAD_TO_ARCSEC / Math.max(resAU, 1e-12);
   const grid = [];
-  for (let inv = 1 / dMin; inv > 1 / dMax; inv -= dInv) grid.push(1 / inv);
+  // maxRatio caps each 1/D cell so the velocity set widening below stays small (short arcs have resAU ~ 0).
+  for (let inv = 1 / dMin; inv > 1 / dMax; inv -= Math.min(dInvRes, inv * (1 - 1 / maxRatio))) grid.push(1 / inv);
   grid.push(dMax);
   return grid;
+}
+
+// Velocity trials at grid distance grid[i] covering every (D, |v| <= vMax(D)) in its 1/D cell (midpoints to the
+// neighbours): lattice step dv, kept if within R of the segment L * s, s = 1 - Dg/D over the cell ("stadium").
+export function scanCVelocities(grid, i, L, dtYr) {
+  const Dg = grid[i];
+  const nHalf = calcNHalf(Dg, dtYr);
+  const dv = (1.3 * ((2 * Math.PI) / Math.sqrt(Dg))) / nHalf;
+  const dNear = i > 0 ? 2 / (1 / grid[i - 1] + 1 / Dg) : Dg;
+  const dFar = i + 1 < grid.length ? 2 / (1 / grid[i + 1] + 1 / Dg) : Dg;
+  const s0 = 1 - Dg / dNear, s1 = 1 - Dg / dFar;
+  const R = 1.3 * ((2 * Math.PI) / Math.sqrt(dNear)) * (Dg / dNear) + dv;
+  const L2 = L[0] * L[0] + L[1] * L[1];
+  const vels = [];
+  const ext = Math.hypot(L[0], L[1]) * Math.max(Math.abs(s0), Math.abs(s1)) + R;
+  const n = Math.ceil(ext / dv);
+  for (let ie = -n; ie <= n; ie++) {
+    for (let ino = -n; ino <= n; ino++) {
+      const vE = ie * dv, vN = ino * dv;
+      const s = L2 > 0 ? Math.max(s0, Math.min(s1, (vE * L[0] + vN * L[1]) / L2)) : 0;
+      if (Math.hypot(vE - s * L[0], vN - s * L[1]) <= R) vels.push([vE, vN]);
+    }
+  }
+  return { D: Dg, nHalf, dv, vels };
 }
 
 // Scan C plan within a trial budget: keep distances from dMax inward (far = cheap) until the budget is hit.
 export function planScanC(mjds, raDeg, decDeg, budget, dMin = 130, dMax = 750) {
   const grid = distanceGridForArc(mjds, raDeg, decDeg, dMin, dMax);
   const dtYr = (Math.max(...mjds) - Math.min(...mjds)) / DAYS_PER_YR;
+  const { L } = earthArcFit(mjds, raDeg, decDeg);
   const plan = [];
   let trials = 0;
   for (let i = grid.length - 1; i >= 0; i--) {
-    const nHalf = calcNHalf(grid[i], dtYr);
-    const n = trialsForNHalf(nHalf);
-    if (trials + n > budget) break;
-    plan.unshift({ D: grid[i], nHalf });
-    trials += n;
+    const cell = scanCVelocities(grid, i, L, dtYr);
+    if (trials + cell.vels.length > budget) break;
+    plan.unshift(cell);
+    trials += cell.vels.length;
   }
   const complete = plan.length === grid.length;
-  const dCov = plan.length ? plan[0].D : null;
+  // Cell edge actually covered (midpoint to the first dropped distance), not the grid point itself.
+  const iCov = grid.length - plan.length;
+  const dCov = plan.length ? (iCov > 0 ? 2 / (1 / grid[iCov - 1] + 1 / grid[iCov]) : grid[0]) : null;
   const coverage = {
     dMin: dCov != null ? Number(dCov.toFixed(2)) : null,
     dMax: plan.length ? dMax : null,
-    vMax: dCov != null ? Number((1.3 * 1.08 * ((2 * Math.PI) / Math.sqrt(dCov))).toFixed(4)) : null, // AU/yr at dMin
+    vMax: dCov != null ? Number((1.3 * ((2 * Math.PI) / Math.sqrt(dCov))).toFixed(4)) : null, // AU/yr at dMin
     complete,
     requested: { dMin, dMax },
     gridPointsNeeded: grid.length,
@@ -845,9 +923,9 @@ export function planScanC(mjds, raDeg, decDeg, budget, dMin = 130, dMax = 750) {
     budget,
     reason: complete ? null
       : plan.length ? `trial budget ${budget} exhausted; D < ${Number(dCov.toFixed(2))} AU NOT searched`
-        : `trial budget ${budget} too small for even D=${dMax} AU (needs ${trialsForNHalf(calcNHalf(dMax, dtYr))})`,
+        : `trial budget ${budget} too small for even D=${dMax} AU (needs ${scanCVelocities(grid, grid.length - 1, L, dtYr).vels.length})`,
   };
-  return { plan, coverage };
+  return { plan, coverage, L };
 }
 
 // Deterministic epoch shuffle for --null-test (mulberry32 + Fisher-Yates); never returns the identity permutation.
@@ -902,7 +980,7 @@ function main() {
       console.log(`   Skipping warp ${rec.index} (${rec.file}) — ${cf.skipReason}`);
       continue;
     }
-    frames.push({ ...cf, depth5Sigma, rec });
+    frames.push({ ...cf, depth5Sigma, rec, wf, st });
     const padNote = cf.seeingPadPx > 0 ? ` | FWHM=${cf.header.FWHM.toFixed(2)}px (+${cf.seeingPadPx.toFixed(2)}px Gaia pad)` : "";
     console.log(`   Warp ${rec.index} (${rec.filter}) | MJD ${cf.mjd.toFixed(4)} | valid=${(cf.validFrac * 100).toFixed(1)}% | noise=${cf.sigma.toFixed(1)} ADU | Gaia masked=${cf.maskedStars}${padNote} | CR hits=${cf.crCount}`);
   }
@@ -939,10 +1017,14 @@ function main() {
     }
   };
 
-  // Optional --self-test mode: inject a synthetic 48 AU KBO and a synthetic 480 AU Planet Nine into the real
-  // matched-filter maps (automatically choosing clean unmasked open-sky paths!) to verify v2 sensitivity!
+  // Optional --self-test mode: inject a synthetic KBO and Planet Nine of TRUE magnitude (MAGZERO units of the warps)
+  // as Gaussian PSFs (per-frame FWHM) into the real warp pixels, then re-run the full difference/clean/filter chain.
+  // The static template was built before injection, so injected flux never self-subtracts (as for a real mover far
+  // from its template positions). No MAGZERO/FWHM -> fallback: matched-filter injection scaled from the 5-sigma depth.
   if (SELF_TEST && frames.length >= 5) {
-    console.log("\n[SELF-TEST] Injecting synthetic 48 AU KBO (r~21.3) and 480 AU Planet Nine (r~21.4) into real 4'x4' PS1 pixels...");
+    const magKbo = CLI["inject-kbo-mag"] !== undefined ? Number(CLI["inject-kbo-mag"]) : 21.3;
+    const magP9 = CLI["inject-p9-mag"] !== undefined ? Number(CLI["inject-p9-mag"]) : 21.4;
+    console.log(`\n[SELF-TEST] Injecting synthetic 48 AU KBO (r=${magKbo}) and 480 AU Planet Nine (r=${magP9}) into real 4'x4' pixels...`);
     const findCleanStart = (subset, D, vE, vN, preferX, preferY) => {
       const ref = subset[0];
       let best = null, bestDist = Infinity;
@@ -965,29 +1047,34 @@ function main() {
       }
       return best;
     };
-    const injectIntoSubset = (subset, label, D, vE, vN, peakSnr, preferX, preferY) => {
+    const injectIntoSubset = (subset, label, scan, D, vE, vN, mag, preferX, preferY) => {
       const start = findCleanStart(subset, D, vE, vN, preferX, preferY);
       if (!start) { console.log(`   [SELF-TEST] Could not find fully unmasked path for ${label}`); return; }
       const { x0, y0 } = start;
       const ref = subset[0];
       const sky0 = wcsPixelToSky(ref.header, x0, y0);
-      injections.push({ label, ra0: sky0.ra, dec0: sky0.dec, mjd0: ref.mjd, D, vE, vN });
-      console.log(`   [SELF-TEST] Injected ${label} at (x=${x0}, y=${y0}) | RA=${sky0.ra.toFixed(5)}, Dec=${sky0.dec.toFixed(5)} | D=${D} AU, v=(${vE}, ${vN}) AU/yr`);
+      const pixelMode = subset.every((f) => f.mfPerFlux);
+      if (!pixelMode && depth5Sigma == null) { console.log(`   [SELF-TEST] ${label}: no MAGZERO/FWHM and no depth -> cannot inject an honest magnitude; skipped`); return; }
+      injections.push({ label, scan, mag, ra0: sky0.ra, dec0: sky0.dec, mjd0: ref.mjd, D, vE, vN, mode: pixelMode ? "pixel" : "mf-depth" });
+      console.log(`   [SELF-TEST] Injected ${label} r=${mag} (${pixelMode ? "PSF into warp pixels" : "MF map, depth-scaled"}) at (x=${x0}, y=${y0}) | RA=${sky0.ra.toFixed(5)}, Dec=${sky0.dec.toFixed(5)} | D=${D} AU, v=(${vE}, ${vN}) AU/yr`);
       for (const f of subset) {
         const sky = predictSkyPosition(sky0.ra, sky0.dec, ref.mjd, D, vE, vN, f.mjd);
         const px = wcsSkyToPixel(f.header, sky.ra, sky.dec);
-        // Matched-filter PSF response has effective sigma ~ 1.9 * sqrt(2) = 2.68 px
+        // Pixel mode: flux F = 10^(-0.4 (m - MAGZERO)) spread over a unit-sum Gaussian PSF.
+        // MF mode: matched-filter response sigma ~ sqrt(sp^2 + 1.9^2) ~ 2.68 px (PS1), peak = 5 * 10^(-0.4 (m - depth5)).
+        const img = pixelMode ? f.wf.data : f.mf;
+        const sg = pixelMode ? f.header.FWHM / 2.3548 : 2.68;
+        const amp = pixelMode ? 10 ** (-0.4 * (mag - f.header.MAGZERO)) / (2 * Math.PI * sg * sg) : 5 * 10 ** (-0.4 * (mag - depth5Sigma));
         for (let dy = -9; dy <= 9; dy++) {
           const yy = Math.round(px.y) + dy;
           if (yy < 0 || yy >= f.ny) continue;
           for (let dx = -9; dx <= 9; dx++) {
             const xx = Math.round(px.x) + dx;
-            if (xx < 0 || xx >= f.nx) continue;
-            if (!Number.isFinite(f.mf[yy * f.nx + xx])) continue;
-            const g = Math.exp(-0.5 * ((xx - px.x) ** 2 + (yy - px.y) ** 2) / (2.68 * 2.68));
-            f.mf[yy * f.nx + xx] += peakSnr * g;
+            if (xx < 0 || xx >= f.nx || !Number.isFinite(img[yy * f.nx + xx])) continue;
+            img[yy * f.nx + xx] += amp * Math.exp(-0.5 * ((xx - px.x) ** 2 + (yy - px.y) ** 2) / (sg * sg));
           }
         }
+        if (pixelMode) continue;
         // Refresh 2x downsampled coarse map around injected path
         for (let y = Math.max(0, Math.floor((px.y - 12) / 2)); y <= Math.min(f.hy - 1, Math.ceil((px.y + 12) / 2)); y++) {
           for (let x = Math.max(0, Math.floor((px.x - 12) / 2)); x <= Math.min(f.hx - 1, Math.ceil((px.x + 12) / 2)); x++) {
@@ -1000,8 +1087,12 @@ function main() {
         }
       }
     };
-    if (bestPairNights.length >= 4) injectIntoSubset(bestPairNights, "48 AU KBO", 48, 0.35, 0.08, 4.4, 260, 420);
-    injectIntoSubset(frames, "480 AU Planet Nine", 480, 0.09, 0.03, 4.2, 260, 560);
+    if (bestPairNights.length >= 4) injectIntoSubset(bestPairNights, "48 AU KBO", "B", 48, 0.35, 0.08, magKbo, 260, 420);
+    injectIntoSubset(frames, "480 AU Planet Nine", "C", 480, 0.09, 0.03, magP9, 260, 560);
+    // Re-run differencing/cleaning/filtering on warps that received injected pixels (frame identity kept for subsets).
+    if (injections.some((i) => i.mode === "pixel")) {
+      for (const f of frames) Object.assign(f, buildCleanFrame(f.wf, f.st, gaiaStars));
+    }
   }
 
   // =========================================================================
@@ -1090,15 +1181,15 @@ function main() {
     const ref = subset[0];
     const mjd0 = ref.mjd;
     const centerSky = wcsPixelToSky(ref.header, ref.nx / 2, ref.ny / 2);
-    for (const { D, nHalf } of plan) {
+    const L = earthArcFit(subset.map((f) => f.mjd), centerSky.ra, centerSky.dec).L;
+    for (const { D, nHalf, vels } of plan) {
       const vMax = 1.3 * ((2 * Math.PI) / Math.sqrt(D));
       const dv = vMax / nHalf;
       const r2 = (1.08 * nHalf) ** 2;
-      for (let ie = -nHalf; ie <= nHalf; ie++) {
-        const vE = ie * dv;
-        for (let ino = -nHalf; ino <= nHalf; ino++) {
-          if (ie * ie + ino * ino > r2) continue;
-          const vN = ino * dv;
+      const trialVels = [];
+      if (vels) trialVels.push(...vels); // Scan C: stadium covering the whole 1/D cell (see scanCVelocities)
+      else for (let ie = -nHalf; ie <= nHalf; ie++) for (let ino = -nHalf; ino <= nHalf; ino++) if (ie * ie + ino * ino <= r2) trialVels.push([ie * dv, ino * dv]);
+      for (const [vE, vN] of trialVels) {
           count++;
           const shifts = subset.map((f) => {
             const sky = predictSkyPosition(centerSky.ra, centerSky.dec, mjd0, D, vE, vN, f.mjd);
@@ -1110,12 +1201,16 @@ function main() {
             const best = refineAndVet3D(subset, centerSky, mjd0, D, vE, vN, dv, p.x, p.y, opts.minLoo, opts.requireThreeNights);
             if (best) {
               const sky = wcsPixelToSky(ref.header, best.v.x, best.v.y);
+              // Short arcs cannot tell D from v: report the minimum-speed distance and the bound-orbit D range.
+              const est = distanceFromRate(L, D, [best.vE, best.vN], opts.dRange[0], opts.dRange[1]);
               const cand = {
                 scan: opts.scan,
-                classGuess: opts.classGuess(D),
-                distAU: Number(D.toFixed(2)),
-                vEastAuYr: Number(best.vE.toFixed(3)),
-                vNorthAuYr: Number(best.vN.toFixed(3)),
+                classGuess: opts.classGuess(est.D),
+                distAU: Number(est.D.toFixed(1)),
+                distRangeAU: est.range ? est.range.map((d) => Number(d.toFixed(1))) : null,
+                gridDistAU: Number(D.toFixed(2)),
+                vEastAuYr: Number(est.v[0].toFixed(3)),
+                vNorthAuYr: Number(est.v[1].toFixed(3)),
                 ra: Number(sky.ra.toFixed(6)),
                 dec: Number(sky.dec.toFixed(6)),
                 mjdRef: Number(mjd0.toFixed(6)),
@@ -1124,16 +1219,15 @@ function main() {
               raw.push({ ...cand, skybot: crossMatchSkyBoT(cand, manifest.skybot) });
             }
           }
-        }
       }
     }
     return { raw, count };
   };
-  const optsB = { scan: "SCAN_B_KBO", classGuess: () => "KBO / KUIPER BELT (30-120 AU)", coarseThresh: 6.3, minLoo: 6.6, requireThreeNights: false };
+  const optsB = { scan: "SCAN_B_KBO", classGuess: () => "KBO / KUIPER BELT (30-120 AU)", coarseThresh: 6.3, minLoo: 6.6, requireThreeNights: false, dRange: [30, 120] };
   const optsC = {
     scan: "SCAN_C_EXTREME_TNO_P9",
     classGuess: (D) => (D < 250 ? "EXTREME TNO / DWARF PLANET (130-250 AU)" : "PLANET NINE CANDIDATE (>=250 AU)"),
-    coarseThresh: 6.4, minLoo: 6.8, requireThreeNights: true,
+    coarseThresh: 6.4, minLoo: 6.8, requireThreeNights: true, dRange: [130, 750],
   };
   const planB = (subset) => {
     const mjds = subset.map((f) => f.mjd);
@@ -1195,6 +1289,26 @@ function main() {
     console.log(`     [C-${i + 1}] ${tag} | D~${c.distAU} AU | RA=${c.ra}, Dec=${c.dec} | SNR=${c.snr}s (LOO=${c.looSnr}s) | rms=${c.rmsOffsetPx}px | r~${c.approxRmag} | perFrame=${JSON.stringify(c.perFrame)}`);
   });
 
+  // Self-test verdict: each injection must be recovered on its own track in its own scan.
+  const selfTestRecovery = injections.map((inj) => {
+    const cands = inj.scan === "B" ? scanBCands : scanCCands;
+    const hit = cands.find((c) => {
+      const p = predictSkyPosition(inj.ra0, inj.dec0, inj.mjd0, inj.D, inj.vE, inj.vN, c.mjdRef);
+      return Math.hypot((c.ra - p.ra) * Math.cos(c.dec * DEG), c.dec - p.dec) * 3600 < 5.0;
+    });
+    return {
+      label: inj.label, scan: inj.scan, mode: inj.mode, injectedD: inj.D, injectedMag: inj.mag, recovered: !!hit,
+      recoveredD: hit?.distAU ?? null, recoveredDRange: hit?.distRangeAU ?? null, recoveredMag: hit?.approxRmag ?? null,
+      snr: hit?.snr ?? null, looSnr: hit?.looSnr ?? null,
+    };
+  });
+  for (const r of selfTestRecovery) {
+    console.log(`   [SELF-TEST] ${r.recovered ? "RECOVERED" : "MISSED   "} ${r.label} (Scan ${r.scan}): injected D=${r.injectedD} AU r=${r.injectedMag}`
+      + (r.recovered ? ` -> D~${r.recoveredD} AU [${r.recoveredDRange?.join("-") ?? "?"}] r~${r.recoveredMag} SNR=${r.snr} LOO=${r.looSnr}` : ""));
+    // Anything brighter than the single-exposure 5-sigma depth must be found in a stack: hard failure.
+    if (!r.recovered && depth5Sigma != null && r.injectedMag <= depth5Sigma) process.exitCode = 1;
+  }
+
   // --null-test: identical Scans B/C with epoch timestamps shuffled among frames (seeded). Real movers lose coherence,
   // so every vetted peak here is a false alarm at the production thresholds.
   let nullTest = null;
@@ -1253,7 +1367,8 @@ function main() {
     ghostsRejectedA,
     nightADither,
     selfTest: SELF_TEST,
-    injections,
+    injections: injections.map(({ label, scan, mode, mag, ra0, dec0, mjd0, D, vE, vN }) => ({ label, scan, mode, mag, ra0, dec0, mjd0, D, vE, vN })),
+    selfTestRecovery,
     orbitsTested: { scanA: countA, scanB: countB, scanC: countC, total: countA + countB + countC },
     coverage: { scanC: coverageC },
     nullTest,

@@ -918,6 +918,8 @@ async function main() {
     // Run wild_scan_run.mjs (outer Solar System D >= 30 AU; --self-test also injects & recovers a synthetic planet!)
     const scanArgs = [path.join(__dirname, "wild_scan_run.mjs"), `--dir=${tDir}`, `--out=${tDir}`, `--outfile=wild_scan_results.json`];
     if (SELF_TEST) scanArgs.push("--self-test");
+    if (CLI.flags.has("null-test")) scanArgs.push("--null-test");
+    for (const k of ["inject-p9-mag", "inject-kbo-mag", "max-trials-c"]) if (CLI[k] !== undefined) scanArgs.push(`--${k}=${CLI[k]}`);
     const tSpawn = Date.now();
     const run = spawnSync(process.execPath, scanArgs, { encoding: "utf8", maxBuffer: 20 * 1024 * 1024 });
     if (run.stdout) process.stdout.write(run.stdout);
