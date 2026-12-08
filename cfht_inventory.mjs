@@ -4,6 +4,7 @@
 //   epochYears   : distinct years with >=2 exposures in one night        (cross-year differencing; P9 moves arcmin/yr)
 // Usage:
 //   node cfht_inventory.mjs [--ra-min=0 --ra-max=360 --dec-min=-45 --dec-max=45 --max-ecl-lat=20] [--name=ecliptic20] [--refresh]
+//     [--min-exp=60] [--motion-min-exps=3] [--motion-min-span-h=1.5] [--epoch-min-exps=2] [--pair-max-days=30]
 // Raw TAP chunks are cached in data/cfht_inventory/, summary goes to results/cfht_inventory_<name>.json.
 
 import fs from "node:fs";
@@ -25,6 +26,7 @@ export const nightKey = (mjd) => Math.floor(mjd + MK_LON / 360 - 0.5); // local-
 export const eclLat = (ra, dec) => Math.asin(Math.sin(dec * DEG) * Math.cos(EPS) - Math.cos(dec * DEG) * Math.sin(EPS) * Math.sin(ra * DEG)) / DEG;
 export const galLat = (ra, dec) => Math.asin(Math.sin(dec * DEG) * Math.sin(27.12825 * DEG) + Math.cos(dec * DEG) * Math.cos(27.12825 * DEG) * Math.cos((ra - 192.85948) * DEG)) / DEG;
 const band = (lamNm) => (lamNm < 400 ? "u" : lamNm < 550 ? "g" : lamNm < 690 ? "r" : lamNm < 830 ? "i" : "z");
+export const DEFAULTS = { minExp: 60, motionMinExps: 3, motionMinSpanH: 1.5, epochMinExps: 2, pairMaxDays: 30 };
 const yearOf = (k) => new Date((k + 1 - 40587) * 864e5).getUTCFullYear();
 
 async function tapChunk(raMin, raMax, decMin, decMax, cacheFile, refresh) {
@@ -46,7 +48,7 @@ async function tapChunk(raMin, raMax, decMin, decMax, cacheFile, refresh) {
   throw new Error(`CADC TAP chunk RA ${raMin}-${raMax} failed: ${lastErr}`); // never treat a failed chunk as "no data"
 }
 
-export function summarize(exps) {
+export function summarize(exps, o = DEFAULTS) {
   // Greedy clustering within 0.5 deg using a 0.5 deg spatial hash (MegaCam FOV ~1 deg; dithers stay in one field).
   const fields = [], hash = new Map();
   const cell = (ra, dec) => [Math.floor(dec / 0.5), Math.floor((ra * Math.cos(dec * DEG)) / 0.5)];
@@ -61,16 +63,16 @@ export function summarize(exps) {
   }
   return fields.map((f) => {
     const nights = new Map();
-    for (const e of f.e) { if (e.exp < 60) continue; const k = nightKey(e.mjd); (nights.get(k) || nights.set(k, []).get(k)).push(e); }
+    for (const e of f.e) { if (e.exp < o.minExp) continue; const k = nightKey(e.mjd); (nights.get(k) || nights.set(k, []).get(k)).push(e); }
     const motion = [], epochYears = new Set();
     for (const [k, es] of nights) {
-      if (es.length >= 2) epochYears.add(yearOf(k));
+      if (es.length >= o.epochMinExps) epochYears.add(yearOf(k));
       const t = es.map((e) => e.mjd).sort((a, b) => a - b);
       const spanH = (t.at(-1) - t[0]) * 24;
-      if (es.length >= 3 && spanH >= 1.5) motion.push({ night: k, year: yearOf(k), n: es.length, spanH: +spanH.toFixed(2), bands: [...new Set(es.map((e) => e.b))].join(""), medExp: es.map((e) => e.exp).sort((a, b) => a - b)[es.length >> 1] });
+      if (es.length >= o.motionMinExps && spanH >= o.motionMinSpanH) motion.push({ night: k, year: yearOf(k), n: es.length, spanH: +spanH.toFixed(2), bands: [...new Set(es.map((e) => e.b))].join(""), medExp: es.map((e) => e.exp).sort((a, b) => a - b)[es.length >> 1] });
     }
     motion.sort((a, b) => a.night - b.night);
-    const pairedNights = motion.filter((g) => motion.some((h) => h !== g && Math.abs(h.night - g.night) <= 30)).length;
+    const pairedNights = motion.filter((g) => motion.some((h) => h !== g && Math.abs(h.night - g.night) <= o.pairMaxDays)).length;
     return {
       ra: +f.ra.toFixed(2), dec: +f.dec.toFixed(2), eclLat: +eclLat(f.ra, f.dec).toFixed(1), galLat: +galLat(f.ra, f.dec).toFixed(1),
       nExp: f.e.length, motionNights: motion.length, pairedNights, motionYears: [...new Set(motion.map((m) => m.year))],
@@ -103,7 +105,8 @@ async function main() {
     console.log(`RA ${r0}-${r1}: ${lines.length - 1} exposures, ${n} within |beta|<=${maxB}`);
   }
 
-  const fields = summarize(exps);
+  const opts = { minExp: +(a["min-exp"] ?? DEFAULTS.minExp), motionMinExps: +(a["motion-min-exps"] ?? DEFAULTS.motionMinExps), motionMinSpanH: +(a["motion-min-span-h"] ?? DEFAULTS.motionMinSpanH), epochMinExps: +(a["epoch-min-exps"] ?? DEFAULTS.epochMinExps), pairMaxDays: +(a["pair-max-days"] ?? DEFAULTS.pairMaxDays) };
+  const fields = summarize(exps, opts);
   // Union sky area on a 0.1 deg grid, MegaCam footprint ~0.96 x 0.94 deg around each qualifying exposure.
   const area = (pred) => {
     const s = new Set();
@@ -113,7 +116,7 @@ async function main() {
     return +(s.size * 0.01).toFixed(1); // ponytail: field-centre footprint, ignores dither spread and chip gaps
   };
   const sum = {
-    query: { raMin, raMax, decMin, decMax, maxEclLat: maxB, date: new Date().toISOString() },
+    query: { raMin, raMax, decMin, decMax, maxEclLat: maxB, ...opts, date: new Date().toISOString() },
     exposures: exps.length, fields: fields.length,
     areaMotionDeg2: area((f) => f.motionNights > 0), areaPairedDeg2: area((f) => f.pairedNights >= 2), areaMultiYearDeg2: area((f) => f.epochYears.length >= 2),
     fieldsMotion: fields.filter((f) => f.motionNights > 0).length, fieldsPaired: fields.filter((f) => f.pairedNights >= 2).length, fieldsMultiYear: fields.filter((f) => f.epochYears.length >= 2).length,

@@ -56,6 +56,7 @@ const PREFIX = CLI.prefix || `cfht_areaA_ra${FIELD_RA.toFixed(2).replace(".", "p
 const WORK_DIR = path.resolve(CLI.workdir || path.join(__dirname, `data_${PREFIX}`));
 const OUT_DIR = path.resolve(CLI.out || path.join(__dirname, "results"));
 const MIN_GAIA_MATCHES = CLI["min-gaia"] ? Number(CLI["min-gaia"]) : 5; // frames with fewer matched Gaia stars have no measured ZP/FWHM -> rejected
+const MIN_OVERLAP = CLI["min-overlap"] ? Number(CLI["min-overlap"]) : 0.65; // MegaCam inter-row CCD gaps (~80") can cut ~1/3 of a 4' tile; chip-gap NaNs are handled downstream
 const NEG_HOLE_K = CLI["neg-k"] ? Number(CLI["neg-k"]) : 5.0; // static-stack negative-defect cut at median - K*sigma
 
 // ======================== FITS READER (MULTI-EXTENSION UNCOMPRESSED IMAGE) & WRITER ========================
@@ -310,7 +311,7 @@ async function queryCadcCFHT(ra, dec, band) {
     FROM ivoa.ObsCore
     WHERE obs_collection='CFHT' AND instrument_name='MegaPrime' AND calib_level>=2
       AND dataproduct_type='image' AND t_exptime>=${MIN_EXPTIME}
-      AND CONTAINS(POINT('ICRS', s_ra, s_dec), CIRCLE('ICRS', ${ra}, ${dec}, 0.25))=1
+      AND CONTAINS(POINT('ICRS', ${ra}, ${dec}), s_region)=1 -- footprint covers the field centre (pointing centres may be ~0.5 deg away)
     ORDER BY t_min ASC
   `;
   const params = new URLSearchParams({ REQUEST: "doQuery", LANG: "ADQL", FORMAT: "csv", QUERY: adql });
@@ -352,13 +353,12 @@ async function queryCadcCFHT(ra, dec, band) {
 }
 
 function selectMultiNightBurst(exps) {
-  const cosD = Math.cos(FIELD_DEC * DEG);
   const obsNight = (mjd) => Math.floor(mjd - 0.72);
   let best = null, bestScore = -1;
   for (const a of exps) {
+    // Every exposure already covers the field centre (s_region footprint query), so no pointing-centre proximity cut.
     const near = exps.filter(
       (e) =>
-        Math.hypot((e.ra - a.ra) * cosD, e.dec - a.dec) <= 0.20 &&
         e.mjd >= a.mjd - 0.05 &&
         e.mjd <= a.mjd + MAX_SPAN_DAYS
     );
@@ -609,8 +609,8 @@ async function queryOldArchivalRef(ra, dec, maxMjd, band) {
     SELECT TOP 200 obs_id, s_ra, s_dec, t_min, t_exptime, em_min, em_max
     FROM ivoa.ObsCore
     WHERE obs_collection='CFHT' AND instrument_name='MegaPrime' AND calib_level>=2
-      AND dataproduct_type='image' AND t_exptime>=60
-      AND CONTAINS(POINT('ICRS', s_ra, s_dec), CIRCLE('ICRS', ${ra.toFixed(4)}, ${dec.toFixed(4)}, 0.45))=1
+      AND dataproduct_type='image' AND t_exptime>=${MIN_EXPTIME}
+      AND CONTAINS(POINT('ICRS', ${ra.toFixed(4)}, ${dec.toFixed(4)}), s_region)=1
     ORDER BY t_min ASC
   `;
   const params = new URLSearchParams({ REQUEST: "doQuery", LANG: "ADQL", FORMAT: "csv", QUERY: adql });
@@ -801,7 +801,7 @@ async function main() {
         if (!buf) { console.log(`   ✗ Cutout failed for obs ${exp.obsId}`); continue; }
         const imgs = parseAllImageHDUs(buf);
         const rep = reprojectMultiCCD(imgs, t.ra, t.dec, SIZE_PX, SIZE_PX);
-        if (rep.validFrac < 0.65) { console.log(`   ✗ Low overlap (${(rep.validFrac * 100).toFixed(0)}%) for obs ${exp.obsId}`); continue; }
+        if (rep.validFrac < MIN_OVERLAP) { console.log(`   ✗ Low overlap (${(rep.validFrac * 100).toFixed(0)}%) for obs ${exp.obsId}`); continue; }
         const cal = calibrateAgainstGaia(rep.data, SIZE_PX, SIZE_PX, t.ra, t.dec, exp.mjd, tileGaia);
         rawFrames.push({ exp, data: rep.data, cal, validFrac: rep.validFrac });
       }
