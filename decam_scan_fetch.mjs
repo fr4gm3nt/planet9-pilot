@@ -28,6 +28,8 @@ const OUT_DIR = CLI.dir ? path.resolve(CLI.dir) : path.join(__dirname, "data_dec
 const SHARED_GAIA = CLI.gaia ? path.resolve(CLI.gaia) : null;
 const MIN_EXPTIME = CLI.minexp ? Number(CLI.minexp) : 45;
 fs.mkdirSync(OUT_DIR, { recursive: true });
+// Observing-night key with local-noon boundary at CTIO (lon -70.81 deg), robust across UTC midnight.
+const nightKey = (mjd) => Math.floor(mjd - 70.81 / 360 - 0.5);
 
 // ======================== FITS READER & WRITER (IEEE-754 Float32) ========================
 function parseFITSBuffer(buf) {
@@ -228,7 +230,19 @@ function robustStatsFast(arr, stride = 9) {
   return { median: med, sigma: Math.max(1e-9, 1.4826 * dev[Math.floor(dev.length / 2)]) };
 }
 
-// Build a clean flux-scaled pixel-wise median static stack from >= 3 reprojected epochs (erases moving KBOs/TNOs!)
+// Median of the first n entries of a scratch array (insertion sort; n is tiny).
+function medianOfFirst(a, n) {
+  for (let i = 1; i < n; i++) {
+    const v = a[i];
+    let j = i - 1;
+    while (j >= 0 && a[j] > v) { a[j + 1] = a[j]; j--; }
+    a[j + 1] = v;
+  }
+  return n % 2 === 1 ? a[n >> 1] : 0.5 * (a[(n >> 1) - 1] + a[n >> 1]);
+}
+
+// Flux-scaled static stack = median of PER-NIGHT medians (a slow mover sitting still within one night
+// counts as one vote, so it cannot be baked into the template when >= 3 nights are available).
 function buildMedianStack(reprojList, nx, ny) {
   const stats = reprojList.map((r) => robustStatsFast(r.data));
   // Reference = deepest/lowest-noise exposure; compute multiplicative scale for each other exposure on bright static stars
@@ -244,34 +258,55 @@ function buildMedianStack(reprojList, nx, ny) {
       const av = a - refSt.median, bv = b - stats[k].median;
       if (av > 15 * refSt.sigma && av < 25000 && bv > 10 * stats[k].sigma) ratios.push(av / bv);
     }
-    if (ratios.length < 15) return (reprojList[refIdx].exptime || 60) / (r.exptime || 60);
+    // ponytail: same-instrument fallback scale; prefer CP MAGZERO ratio when both frames carry it, else EXPTIME ratio
+    if (ratios.length < 15) {
+      const zr = reprojList[refIdx].header?.MAGZERO, zk = r.header?.MAGZERO;
+      if (Number.isFinite(zr) && Number.isFinite(zk)) return Math.pow(10, 0.4 * (zr - zk));
+      return (reprojList[refIdx].exptime || 60) / (r.exptime || 60);
+    }
     ratios.sort((a, b) => a - b);
     return ratios[Math.floor(ratios.length / 2)];
   });
 
+  const byNight = new Map();
+  reprojList.forEach((r, k) => {
+    const nk = nightKey(r.mjd);
+    if (!byNight.has(nk)) byNight.set(nk, []);
+    byNight.get(nk).push(k);
+  });
+  const nights = [...byNight.values()];
   const stack = new Float32Array(nx * ny);
-  const buf = new Float32Array(reprojList.length);
+  const fbuf = new Float64Array(reprojList.length);
+  const nbuf = new Float64Array(nights.length);
   for (let i = 0; i < nx * ny; i++) {
-    let cnt = 0;
-    for (let k = 0; k < reprojList.length; k++) {
-      const v = reprojList[k].data[i];
-      if (Number.isFinite(v)) {
-        buf[cnt++] = (v - stats[k].median) * scales[k];
+    let nc = 0;
+    for (const idxs of nights) {
+      let c = 0;
+      for (const k of idxs) {
+        const v = reprojList[k].data[i];
+        if (Number.isFinite(v)) fbuf[c++] = (v - stats[k].median) * scales[k];
       }
+      if (c > 0) nbuf[nc++] = medianOfFirst(fbuf, c);
     }
-    if (cnt === 0) { stack[i] = NaN; continue; }
-    // Insertion sort tiny array
-    for (let a = 1; a < cnt; a++) {
-      const val = buf[a];
-      let b = a - 1;
-      while (b >= 0 && buf[b] > val) { buf[b + 1] = buf[b]; b--; }
-      buf[b + 1] = val;
-    }
-    // For 2 frames only, take the minimum so a moving object present on 1 frame is never baked into the static stack!
-    if (cnt === 2) stack[i] = buf[0];
-    else stack[i] = cnt % 2 === 1 ? buf[cnt >> 1] : 0.5 * (buf[(cnt >> 1) - 1] + buf[cnt >> 1]);
+    if (nc === 0) { stack[i] = NaN; continue; }
+    // For 2 nights only, take the minimum so a mover present on 1 night is never baked into the static stack!
+    stack[i] = nc === 2 ? Math.min(nbuf[0], nbuf[1]) : medianOfFirst(nbuf, nc);
   }
-  return { data: stack, refExptime: reprojList[refIdx].exptime || 90 };
+  return { data: stack, refMagzero: reprojList[refIdx].header?.MAGZERO, nNights: nights.length };
+}
+
+// Negative-hole guard (mirrors decam_v5_archive): template pixels < median - 3.5 sigma -> NaN,
+// otherwise warp - template turns them into fake positive sources.
+function maskNegativeHoles(data) {
+  const sample = [];
+  for (let k = 0; k < data.length; k += 17) if (Number.isFinite(data[k])) sample.push(data[k]);
+  if (sample.length <= 50) return data;
+  sample.sort((a, b) => a - b);
+  const sMed = sample[sample.length >> 1];
+  const sSig = sample.map((v) => Math.abs(v - sMed)).sort((a, b) => a - b)[sample.length >> 1] * 1.4826;
+  const negCut = sMed - 3.5 * Math.max(sSig, 1e-6);
+  for (let k = 0; k < data.length; k++) if (data[k] < negCut) data[k] = NaN;
+  return data;
 }
 
 // Verify TPV astrometric alignment & calibrate 5-sigma depth directly against Gaia DR4 stars inside the tile!
@@ -313,7 +348,7 @@ function calibrateAgainstGaia(reprojData, nx, ny, ra0, dec0, gaiaStars) {
   return {
     matchedStars: offsets.length,
     medianAstromErrArcsec: offsets.length ? Number(offsets[Math.floor(offsets.length / 2)].toFixed(3)) : null,
-    depth5Sigma: depths.length ? Number(depths[Math.floor(depths.length / 2)].toFixed(2)) : 23.0,
+    depth5Sigma: depths.length ? Number(depths[Math.floor(depths.length / 2)].toFixed(2)) : null, // null = not measured
   };
 }
 
@@ -486,7 +521,7 @@ async function main() {
   const filterNightsAll = {};
   for (const e of allExps) {
     if (!filterNightsAll[e.filter]) filterNightsAll[e.filter] = new Set();
-    filterNightsAll[e.filter].add(Math.floor(e.mjd));
+    filterNightsAll[e.filter].add(nightKey(e.mjd));
   }
   const usableExps = allExps.filter((e) => filterNightsAll[e.filter].size >= 2);
   console.log(`   Found ${allExps.length} DECam >=${MIN_EXPTIME}s exposures (${usableExps.length} in stackable multi-night filters).`);
@@ -501,7 +536,7 @@ async function main() {
     if (win.length <= maxFrames) return win;
     const byNight = new Map();
     for (const w of win) {
-      const n = Math.floor(w.mjd);
+      const n = nightKey(w.mjd);
       if (!byNight.has(n)) byNight.set(n, []);
       byNight.get(n).push(w);
     }
@@ -525,22 +560,22 @@ async function main() {
     for (let i = 0; i < usableExps.length; i++) {
       const rawWin = usableExps.filter((w) => w.mjd >= usableExps[i].mjd && w.mjd <= usableExps[i].mjd + winDays);
       const win = selectBalanced(rawWin, 10);
-      const nights = new Set(win.map((w) => Math.floor(w.mjd))).size;
+      const nights = new Set(win.map((w) => nightKey(w.mjd))).size;
       const meetsScanC = nights >= 3 && win.length >= 5;
       let hasScanBPair = false;
       for (let j = 0; j < win.length; j++) {
         const sub = win.filter((w) => w.mjd >= win[j].mjd && w.mjd <= win[j].mjd + 2.5);
-        if (sub.length >= 4 && new Set(sub.map((w) => Math.floor(w.mjd))).size >= 2) { hasScanBPair = true; break; }
+        if (sub.length >= 4 && new Set(sub.map((w) => nightKey(w.mjd))).size >= 2) { hasScanBPair = true; break; }
       }
       const depthBonus = win.reduce((a, w) => a + Math.min(900, w.exptime), 0) / (win.length * 60);
       const vrBonus = (win.filter((w) => w.filter === "VR").length / win.length) * 35;
       const score = (meetsScanC ? 120 : 0) + (hasScanBPair ? 25 : 0) + nights * 14 + win.length * 2 + depthBonus * 5 + vrBonus - (winDays > 65 ? 12 : winDays > 45 ? 4 : 0);
       if (score > bestScore) { bestScore = score; bestBurst = win; }
     }
-    if (new Set(bestBurst.map((w) => Math.floor(w.mjd))).size >= 3 && bestBurst.length >= 6) break;
+    if (new Set(bestBurst.map((w) => nightKey(w.mjd))).size >= 3 && bestBurst.length >= 6) break;
   }
 
-  console.log(`   Selected best DECam burst: ${bestBurst.length} exposures across ${new Set(bestBurst.map((w) => Math.floor(w.mjd))).size} nights (span = ${(bestBurst[bestBurst.length - 1].mjd - bestBurst[0].mjd).toFixed(2)} days):`);
+  console.log(`   Selected best DECam burst: ${bestBurst.length} exposures across ${new Set(bestBurst.map((w) => nightKey(w.mjd))).size} nights (span = ${(bestBurst[bestBurst.length - 1].mjd - bestBurst[0].mjd).toFixed(2)} days):`);
   bestBurst.forEach((w, k) => console.log(`     [${k}] ${w.date} (MJD ${w.mjd.toFixed(4)}) | ${w.filter}-band | ${w.exptime}s`));
 
   // 2A) First try fetching ultra-deep 10-year Legacy Survey DR10 static coadds (z~24.5 / r~25.0!) for each needed filter!
@@ -606,19 +641,20 @@ async function main() {
     const fname = `wild_stack_${flt}.fits`;
     if (dr10Stacks[flt]) {
       validFilters.add(flt);
-      const bytes = writeFITS(path.join(OUT_DIR, fname), SIZE_PX, SIZE_PX, dr10Stacks[flt].data, { ...commonWcs, EXPTIME: 1000, FILTER: flt, STACKSRC: "LS-DR10" });
+      // LS-DR10 pixels are nanomaggies -> AB zeropoint 22.5 (no fake EXPTIME)
+      const bytes = writeFITS(path.join(OUT_DIR, fname), SIZE_PX, SIZE_PX, maskNegativeHoles(dr10Stacks[flt].data), { ...commonWcs, MAGZERO: 22.5, BUNIT: "nanomaggy", FILTER: flt, STACKSRC: "LS-DR10" });
       stackRecords[flt] = fname;
       console.log(`   Saved ultra-deep LS-DR10 static stack (${flt}): ${fname} (${(bytes / 1e6).toFixed(2)} MB)`);
       continue;
     }
     const offBurst = downloaded.filter((d) => d.filter === flt && !d.isScience);
     const allFlt = downloaded.filter((d) => d.filter === flt);
-    const nNightsAll = new Set(allFlt.map((d) => Math.floor(d.mjd))).size;
+    const nNightsAll = new Set(allFlt.map((d) => nightKey(d.mjd))).size;
     let pool = offBurst;
     let stackType = "off-burst ref";
     if (offBurst.length === 0) {
       if (allFlt.length < 4 || nNightsAll < 3) {
-        console.log(`   Skipping filter ${flt} — no LS-DR10 / off-burst ref and <4 frames (${allFlt.length}f/${nNightsAll}n).`);
+        console.log(`   Skipping filter ${flt} — no LS-DR10 / off-burst ref and <4 frames or <3 distinct nights (${allFlt.length}f/${nNightsAll}n).`);
         continue;
       }
       pool = allFlt;
@@ -626,7 +662,9 @@ async function main() {
     }
     validFilters.add(flt);
     const med = buildMedianStack(pool, SIZE_PX, SIZE_PX);
-    const bytes = writeFITS(path.join(OUT_DIR, fname), SIZE_PX, SIZE_PX, med.data, { ...commonWcs, EXPTIME: med.refExptime, FILTER: flt, NCOMBINE: pool.length, STACKSRC: "NSC-REF" });
+    const stackCards = { ...commonWcs, FILTER: flt, NCOMBINE: pool.length, NNIGHTS: med.nNights, STACKSRC: "NSC-REF" };
+    if (Number.isFinite(med.refMagzero)) stackCards.MAGZERO = med.refMagzero; // CP-measured ZP of the scaling reference frame
+    const bytes = writeFITS(path.join(OUT_DIR, fname), SIZE_PX, SIZE_PX, med.data, stackCards);
     stackRecords[flt] = fname;
     console.log(`   Built fallback static stack (${flt}, ${pool.length} ${stackType} frame(s)): ${fname} (${(bytes / 1e6).toFixed(2)} MB)`);
   }
@@ -636,8 +674,11 @@ async function main() {
   for (let i = 0; i < keptScience.length; i++) {
     const s = keptScience[i];
     const fname = `wild_warp_${String(i).padStart(2, "0")}_${s.filter}.fits`;
-    const bytes = writeFITS(path.join(OUT_DIR, fname), SIZE_PX, SIZE_PX, s.data, { ...commonWcs, "MJD-OBS": s.mjd, EXPTIME: s.exptime, FILTER: s.filter });
-    warpRecords.push({ index: i, filter: s.filter, mjd: s.mjd, exptime: s.exptime, file: fname, bytes, decamUrl: s.url });
+    const warpCards = { ...commonWcs, "MJD-OBS": s.mjd, EXPTIME: s.exptime, FILTER: s.filter };
+    // MAGZERO only when the DECam Community Pipeline measured it (PS1-calibrated); never invented
+    if (Number.isFinite(s.header?.MAGZERO)) warpCards.MAGZERO = s.header.MAGZERO;
+    const bytes = writeFITS(path.join(OUT_DIR, fname), SIZE_PX, SIZE_PX, s.data, warpCards);
+    warpRecords.push({ index: i, filter: s.filter, mjd: s.mjd, exptime: s.exptime, file: fname, bytes, decamUrl: s.url, magzero: warpCards.MAGZERO ?? null });
   }
 
   // Fetch or slice Gaia DR4 stars
@@ -661,18 +702,18 @@ async function main() {
   }
 
   // Verify TPV astrometry & empirical 5-sigma depth on first science frame against Gaia DR4!
-  let calibration = { matchedStars: 0, medianAstromErrArcsec: null, depth5Sigma: 23.0 };
+  let calibration = { matchedStars: 0, medianAstromErrArcsec: null, depth5Sigma: null };
   if (keptScience.length > 0) {
     calibration = calibrateAgainstGaia(keptScience[0].data, SIZE_PX, SIZE_PX, TARGET_RA, TARGET_DEC, gaiaStars);
     console.log(`   DECam TPV Astrometry & Depth Check (vs ${calibration.matchedStars} Gaia DR4 stars): median err = ${calibration.medianAstromErrArcsec}" | single-frame 5σ depth ~ ${calibration.depth5Sigma} mag!`);
   }
 
   // Query IMCCE SkyBoT (MPC) at W84 (Cerro Tololo Blanco 4m DECam!)
-  const distinctNights = [...new Set(keptScience.map((w) => Math.floor(w.mjd)))];
+  const distinctNights = [...new Set(keptScience.map((w) => nightKey(w.mjd)))];
   console.log(`4) Querying IMCCE SkyBoT (W84 Blanco 4m) on ${distinctNights.length} distinct nights...`);
   const skybotByNight = [];
   for (const nightMjd of distinctNights) {
-    const firstOnNight = keptScience.find((w) => Math.floor(w.mjd) === nightMjd);
+    const firstOnNight = keptScience.find((w) => nightKey(w.mjd) === nightMjd);
     try {
       const sb = await querySkyBoT(TARGET_RA, TARGET_DEC, firstOnNight.mjd, 0.08);
       skybotByNight.push(sb);
@@ -681,7 +722,9 @@ async function main() {
         console.log(`     -> ${o.name} (${o.objClass}, V=${o.vMag}, d=${o.distFromCenterArcsec.toFixed(1)}", Dh=${o.helioDistAU} AU)`);
       });
     } catch (e) {
+      // Keep the failed night in the manifest so downstream can mark detections UNVERIFIED_QUERY_FAILED
       console.log(`   SkyBoT error on MJD ${firstOnNight.mjd.toFixed(4)}:`, e.message);
+      skybotByNight.push({ jd: firstOnNight.mjd + 2400000.5, mjd: firstOnNight.mjd, count: 0, objects: [], skybotFailed: true });
     }
   }
 

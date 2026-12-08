@@ -91,14 +91,26 @@ function parseFITSBuffer(buf) {
   return { header, nx, ny, data };
 }
 
-function earthHeliocentricEQ(mjd) {
+// Earth heliocentric position in ICRS/J2000 (AU): solar longitude referred to the J2000 equinox
+// (general precession 1.3969713 deg/century removed) with the fixed J2000 obliquity, matching ICRS RA/Dec.
+// ponytail: geocentric (no topocentric site offset) - the observatory is only known per run (PS1 F51 / DECam W84),
+// not stored per epoch; the site parallax (<0.3" at >=30 AU) largely cancels between t0 and t.
+export function earthHeliocentricEQ(mjd) {
   const d = (mjd + 2400000.5) - 2451545.0;
+  const T = d / 36525;
   const g = (357.5291092 + 0.98560028 * d) * DEG;
   const q = (280.459 + 0.98564736 * d) * DEG;
-  const Lsun = q + (1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * DEG;
+  const Lsun = q + (1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * DEG - 1.3969713 * T * DEG;
   const R = 1.00014 - 0.01671 * Math.cos(g) - 0.00014 * Math.cos(2 * g);
-  const eps = (23.43929 - 3.56e-7 * d) * DEG;
+  const eps = 23.4392911 * DEG;
   return [-R * Math.cos(Lsun), -R * Math.cos(eps) * Math.sin(Lsun), -R * Math.sin(eps) * Math.sin(Lsun)];
+}
+
+// Site longitudes (deg East) for the local-noon night boundary.
+export const SITE_LON = { ps1: -156.2575, decam: -70.8150, rubin: -70.7494 };
+// Integer night label: nights split at local noon, not UTC midnight (which falls mid-night in Chile).
+export function nightKey(mjd, lonDeg) {
+  return Math.floor(mjd + lonDeg / 360 - 0.5);
 }
 
 function predictTargetPosition(target, mjd) {
@@ -449,29 +461,66 @@ function diffAndScoreStamp(warpFits, stackFits) {
     zStamp[i] = Number.isFinite(diff[i]) ? (diff[i] - sbg.median) / sbg.sigma : NaN;
   }
 
-  // Gaussian PSF matched-filter SNR at center (allow +-2 px centering)
-  let bestSnr = -Infinity, peakDx = 0, peakDy = 0;
-  for (let dy0 = -2; dy0 <= 2; dy0++) {
-    for (let dx0 = -2; dx0 <= 2; dx0++) {
-      let acc = 0, w2 = 0;
-      for (let dy = -5; dy <= 5; dy++) {
-        for (let dx = -5; dx <= 5; dx++) {
-          const xx = Math.round(cx) + dx0 + dx, yy = Math.round(cy) + dy0 + dy;
-          if (xx < 0 || xx >= nx || yy < 0 || yy >= ny) continue;
-          const v = zStamp[yy * nx + xx];
-          if (!Number.isFinite(v)) continue;
-          const g = Math.exp(-0.5 * (dx * dx + dy * dy) / (1.9 * 1.9));
-          acc += v * g;
-          w2 += g * g;
-        }
-      }
-      if (w2 > 1.5) {
-        const snr = acc / Math.sqrt(w2);
-        if (snr > bestSnr) { bestSnr = snr; peakDx = dx0; peakDy = dy0; }
-      }
+  // Gaussian PSF matched-filter SNR at center (best of +-2 px = 25 offsets), calibrated against the
+  // empirical null: same filter (single position + best-of-25) at off-source positions in this stamp.
+  const best = bestOf25(zStamp, nx, ny, Math.round(cx), Math.round(cy));
+  const nul = mfNull(zStamp, nx, ny);
+  const snr = Number.isFinite(best.v) ? (best.v - nul.median) / nul.sigma : -Infinity;
+  return {
+    valid: true, snr: Number(snr.toFixed(2)), peakDx: best.dx, peakDy: best.dy, zStamp, rawSigma: sbg.sigma,
+    mfSigma: Number(nul.sigma.toFixed(3)), nullThr: Number(nul.thr.toFixed(2)), nullN: nul.n,
+  };
+}
+
+// Raw Gaussian matched-filter output (sum z*g / sqrt(sum g^2)) at integer pixel (x0, y0); NaN if too little coverage.
+export function mfAt(z, nx, ny, x0, y0) {
+  let acc = 0, w2 = 0;
+  for (let dy = -5; dy <= 5; dy++) {
+    for (let dx = -5; dx <= 5; dx++) {
+      const xx = x0 + dx, yy = y0 + dy;
+      if (xx < 0 || xx >= nx || yy < 0 || yy >= ny) continue;
+      const v = z[yy * nx + xx];
+      if (!Number.isFinite(v)) continue;
+      const g = Math.exp(-0.5 * (dx * dx + dy * dy) / (1.9 * 1.9));
+      acc += v * g;
+      w2 += g * g;
     }
   }
-  return { valid: true, snr: Number(bestSnr.toFixed(2)), peakDx, peakDy, zStamp, rawSigma: sbg.sigma };
+  return w2 > 1.5 ? acc / Math.sqrt(w2) : NaN;
+}
+
+function bestOf25(z, nx, ny, x0, y0) {
+  let v = -Infinity, dx = 0, dy = 0;
+  for (let dy0 = -2; dy0 <= 2; dy0++) {
+    for (let dx0 = -2; dx0 <= 2; dx0++) {
+      const m = mfAt(z, nx, ny, x0 + dx0, y0 + dy0);
+      if (m > v) { v = m; dx = dx0; dy = dy0; }
+    }
+  }
+  return { v, dx, dy };
+}
+
+// Empirical matched-filter null from off-source positions (>= 14 px from center, filter fully inside the stamp):
+// sigma of the single-position output (captures correlated noise, unlike the independent-pixel sqrt(w2) scaling)
+// and the 99th percentile of the best-of-25 statistic in those sigma units (look-elsewhere-corrected threshold).
+// ponytail: off-source positions are a fixed 2-px grid (overlapping, so not fully independent samples); if the
+// stamp is too small (< 10 positions) it falls back to sigma=1 (independent-pixel assumption) and thr=2.5.
+export function mfNull(z, nx, ny) {
+  const cx = (nx - 1) / 2, cy = (ny - 1) / 2;
+  const single = [], bests = [];
+  for (let y = 7; y <= ny - 8; y += 2) {
+    for (let x = 7; x <= nx - 8; x += 2) {
+      if (Math.hypot(x - cx, y - cy) < 14) continue;
+      const m = mfAt(z, nx, ny, x, y);
+      if (!Number.isFinite(m)) continue;
+      single.push(m);
+      bests.push(bestOf25(z, nx, ny, x, y).v);
+    }
+  }
+  if (single.length < 10) return { median: 0, sigma: 1, thr: 2.5, n: single.length };
+  const st = robustStats(single);
+  const nb = bests.map((b) => (b - st.median) / st.sigma).sort((a, b) => a - b);
+  return { median: st.median, sigma: st.sigma, thr: nb[Math.min(nb.length - 1, Math.floor(0.99 * nb.length))], n: single.length };
 }
 
 function stackStamps(stamps, nx, ny) {
@@ -492,23 +541,16 @@ function stackStamps(stamps, nx, ny) {
 }
 
 // Compute automatic forensic verdict from stack stamp + individual frames + static sky check
-function evaluateVerdict(target, epochResults, stackedZ, staticStackFits, nx, ny) {
+export function evaluateVerdict(target, epochResults, stackedZ, staticStackFits, nx, ny) {
   const valid = epochResults.filter((e) => e.valid && e.snr != null);
   const cx = (nx - 1) / 2, cy = (ny - 1) / 2;
 
-  // Measure center PSF SNR on the combined shift-and-stack stamp
-  let acc = 0, w2 = 0, minAnn = Infinity, maxBg = -Infinity;
-  for (let dy = -5; dy <= 5; dy++) {
-    for (let dx = -5; dx <= 5; dx++) {
-      const xx = Math.round(cx) + dx, yy = Math.round(cy) + dy;
-      const v = stackedZ[yy * nx + xx];
-      if (!Number.isFinite(v)) continue;
-      const g = Math.exp(-0.5 * (dx * dx + dy * dy) / (1.9 * 1.9));
-      acc += v * g;
-      w2 += g * g;
-    }
-  }
-  const combinedSnr = w2 > 1 ? acc / Math.sqrt(w2) : 0;
+  // Measure center PSF SNR on the combined shift-and-stack stamp (fixed center, no offset search),
+  // normalised by the empirical off-source matched-filter noise of the stack (correlated-noise correction).
+  let minAnn = Infinity, maxBg = -Infinity;
+  const cRaw = mfAt(stackedZ, nx, ny, Math.round(cx), Math.round(cy));
+  const stackNull = mfNull(stackedZ, nx, ny);
+  const combinedSnr = Number.isFinite(cRaw) ? (cRaw - stackNull.median) / stackNull.sigma : 0;
 
   // Check outer background max, annulus min, and 1D diffraction-spike/streak morphology on stackedZ
   for (let y = 3; y < ny - 3; y++) {
@@ -604,8 +646,11 @@ function evaluateVerdict(target, epochResults, stackedZ, staticStackFits, nx, ny
   }
   const maxEpochStaticSnr = Math.max(staticCenterSnr, ...valid.map((e) => e.staticSnr ?? -99));
 
-  const posEpochs = valid.filter((e) => e.snr >= 2.5).length;
-  const distinctPosNights = new Set(valid.filter((e) => e.snr >= 2.5).map((e) => Math.floor(e.mjd))).size;
+  // An epoch is a detection only above the best-of-25 null threshold measured in its own stamp (min 2.5).
+  const isPos = (e) => e.snr >= Math.max(2.5, e.nullThr ?? 2.5);
+  const posEpochs = valid.filter(isPos).length;
+  const lon = target.siteLonDeg ?? SITE_LON.ps1;
+  const distinctPosNights = new Set(valid.filter(isPos).map((e) => nightKey(e.mjd, lon))).size;
   const isFast = target.scan === "SCAN_A_FAST" || target.vRaArcsecHr != null;
   const isScanC = target.scan === "SCAN_C_EXTREME_TNO_P9" || (target.distAU != null && target.distAU >= 130);
 
@@ -613,10 +658,15 @@ function evaluateVerdict(target, epochResults, stackedZ, staticStackFits, nx, ny
   let color = "#ef4444";
   let note = "Weak or inconsistent across epochs";
 
-  if (target.skybot?.status === "KNOWN_MPC") {
-    verdict = `CONFIRMED_KNOWN (${target.skybot.match.name})`;
+  const isKnownTarget = /^(KNOWN_|CONFIRMED_KNOWN)/.test(target.skybot?.status || "");
+  if (isKnownTarget && posEpochs >= 2 && combinedSnr >= 5.5) {
+    verdict = `CONFIRMED_KNOWN (${target.skybot.match?.name})`;
     color = "#22c55e";
-    note = `Ground-truth benchmark | ${posEpochs}/${valid.length} epochs >= 2.5σ`;
+    note = `Ground-truth benchmark recovered | ${posEpochs}/${valid.length} epochs above null threshold, stack ${combinedSnr.toFixed(1)}σ`;
+  } else if (isKnownTarget) {
+    verdict = `KNOWN_NOT_RECOVERED (${target.skybot.match?.name})`;
+    color = "#f59e0b";
+    note = `Known object NOT detected (${posEpochs}/${valid.length} epochs above null threshold, stack ${combinedSnr.toFixed(1)}σ)`;
   } else if (maxSymRidge > 0.25 || maxRidgeContrast > 0.28 || axisRatio > 2.4) {
     verdict = "DIFFRACTION_SPIKE_OR_STREAK";
     color = "#ef4444";
@@ -636,7 +686,7 @@ function evaluateVerdict(target, epochResults, stackedZ, staticStackFits, nx, ny
   } else if (combinedSnr >= 5.5 && posEpochs >= 2) {
     verdict = "MARGINAL_FOLLOWUP";
     color = "#f59e0b";
-    note = `Borderline (${posEpochs}/${valid.length} epochs >= 2.5σ, ${distinctPosNights} nights) — needs deeper check`;
+    note = `Borderline (${posEpochs}/${valid.length} epochs above null threshold, ${distinctPosNights} nights) — needs deeper check`;
   }
 
   return {
@@ -819,7 +869,8 @@ async function main() {
     if (cli.flags.has("allNights")) {
       // Keep full multi-night manifest burst even for SCAN_B_KBO to test extrapolation to Nights 3-6!
     } else if (tgt.scan === "SCAN_A_FAST") {
-      warpList = warpList.filter((w) => Math.floor(w.mjd) === Math.floor(tgt.mjdRef));
+      const lonN = isDECam ? SITE_LON.decam : SITE_LON.ps1;
+      warpList = warpList.filter((w) => nightKey(w.mjd, lonN) === nightKey(tgt.mjdRef, lonN));
     } else if (tgt.scan === "SCAN_B_KBO") {
       warpList = warpList.filter((w) => w.mjd >= tgt.mjdRef - 0.1 && w.mjd <= tgt.mjdRef + 2.5);
     }
@@ -928,6 +979,7 @@ async function main() {
       }
     }
 
+    tgt.siteLonDeg = isDECam ? SITE_LON.decam : SITE_LON.ps1;
     const combinedZ = stackStamps(epochResults, sizePx, sizePx);
     const verdict = evaluateVerdict(tgt, epochResults, combinedZ, refStackFits, sizePx, sizePx);
 
@@ -960,7 +1012,7 @@ async function main() {
     scan: r.target.scan,
     distAU: r.target.distAU ?? null,
     verdict: r.verdict,
-    epochs: r.epochs.map(({ mjd, filter, predRa, predDec, valid, snr, peakDx, peakDy }) => ({ mjd, filter, predRa, predDec, valid, snr, peakDx, peakDy })),
+    epochs: r.epochs.map(({ mjd, filter, predRa, predDec, valid, snr, peakDx, peakDy, mfSigma, nullThr }) => ({ mjd, filter, predRa, predDec, valid, snr, peakDx, peakDy, mfSigma, nullThr })),
   }));
   fs.writeFileSync(outJson, JSON.stringify({ generatedAt: new Date().toISOString(), sizePx, targets: cleanJson }, null, 2));
   fs.writeFileSync(outSvg, generateForensicSVG(allResults, sizePx));
@@ -969,7 +1021,9 @@ async function main() {
   console.log(`Saved JSON summary:       ${outJson}`);
 }
 
-main().catch((err) => {
-  console.error("FATAL:", err);
-  process.exit(1);
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error("FATAL:", err);
+    process.exit(1);
+  });
+}

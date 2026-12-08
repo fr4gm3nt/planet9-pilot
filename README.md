@@ -1,5 +1,11 @@
 # planet9-pilot
 
+> [!WARNING]
+> **Results below predate the `bugfix/01` audit and are not valid.** The audit found cardinal bugs (SkyBoT query failures reported as "uncataloged",
+> self-test injections leaking into catalogs, ICRS/equinox-of-date Earth frame mix-up, PS1 asinh pixels not linearized, under-sampled Scan C trial grid,
+> hardcoded "0 False Alarms"/discovery counts, fabricated mm-wave signal, non-blind Sedna validation). Everything in `results/` must be regenerated
+> with the fixed code. Do not submit `results/mpc_submissions/` to the MPC.
+
 A zero-dependency **Node.js** experimental outer Solar System discovery pipeline searching for **Planet Nine (NOX)**, **Extreme TNOs / Dwarf Planets**, and **Kuiper Belt Objects (`D ≥ 30 AU`)** across **3 real public observatories**:
 1. **Pan-STARRS1 (1.8m, Hawaii, `F51`)** — `r/i/z` single-epoch warps + static stacks
 2. **DECam / Blanco (4.0m, Chile, `W84`)** — NOIRLab `NSC DR2` + `Legacy Survey DR10` deep coadds + **2025–2026 NOIRLab Astro Archive `.fits.fz` streaming RICE_1 decompressor**

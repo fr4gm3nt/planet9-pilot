@@ -1,6 +1,6 @@
-// Astrometric Microlensing Feasibility Study for Planet Nine in Gaia DR4
-// Uses REAL Gaia DR4 stars from a 0.1 x 0.1 deg field at (RA=90.0, Dec=+23.44)
-// (Northern Galactic Plane / Ecliptic intersection, density = 41,500 stars/deg^2).
+// Astrometric Microlensing Feasibility Study for Planet Nine in Gaia epoch astrometry
+// Uses REAL Gaia stars from the patch fetched by probe_schema.mjs (catalogue release, field centre, area and
+// star density are all read from that file — the release may be DR3 if DR4 was unavailable).
 
 import fs from "node:fs";
 import path from "node:path";
@@ -16,7 +16,28 @@ const GM_EARTH_OVER_C2_M = 4.435028687e-3; // meters
 const AU_M = 1.495978707e11; // meters
 const RAD_TO_MAS = 206264806.24709636;
 const RAD_TO_ARCSEC = 206264.80624709636;
-const MISSION_YEARS = 5.5; // Gaia DR4 = 66 months
+const DEG = Math.PI / 180;
+// Mission spans per release (config, from the Gaia data-release documentation): DR3 = 34 months, DR4 = 66 months,
+// both starting 2014-07-25. Selected in main() from the table probe_schema.mjs actually used.
+const GAIA_RELEASES = {
+  "Gaia DR3": { startYr: 2014.56, years: 34 / 12 },
+  "Gaia DR4": { startYr: 2014.56, years: 66 / 12 },
+};
+let MISSION_YEARS = NaN; // set in main()
+let EPOCH_MID_YR = NaN; // set in main(): absolute epoch (decimal year) of t = 0
+
+// Along-scan parallax factors for a star at (ra, dec) [rad] at time t (yr from EPOCH_MID_YR):
+// with (X, Y, Z) the Sun's geocentric equatorial unit vector (= minus Earth's barycentric direction),
+//   f_alpha* = X sin(ra) - Y cos(ra),  f_delta = X cos(ra) sin(dec) + Y sin(ra) sin(dec) - Z cos(dec).
+// ponytail: circular Earth orbit (Sun longitude 280.46 deg + 360 deg/yr from J2000), 1 AU; fine for a design matrix.
+export function parallaxFactors(tYr, raRad, decRad, epochMidYr = EPOCH_MID_YR) {
+  const lam = (280.46 + 360 * (epochMidYr + tYr - 2000.0)) * DEG;
+  const eps = 23.439291 * DEG;
+  const X = Math.cos(lam), Y = Math.sin(lam) * Math.cos(eps), Z = Math.sin(lam) * Math.sin(eps);
+  const fa = X * Math.sin(raRad) - Y * Math.cos(raRad);
+  const fd = X * Math.cos(raRad) * Math.sin(decRad) + Y * Math.sin(raRad) * Math.sin(decRad) - Z * Math.cos(decRad);
+  return [fa, fd];
+}
 
 // Deterministic PRNG (Mulberry32) for reproducibility
 function mulberry32(seed) {
@@ -66,18 +87,18 @@ function invert5x5(M) {
 
 // Project out Gaia's 5-parameter astrometric fit (alpha*, delta, mu_alpha*, mu_delta, parallax)
 // from an along-scan signal vector s[k] measured at times t[k] (years, centered at 0) and scan angles psi[k]
-function projectOut5Param(t, psi, s) {
+function projectOut5Param(t, psi, s, raRad, decRad) {
   const K = t.length;
   if (K <= 6) return s.map(() => 0);
 
-  // Design matrix X (K x 5): [sin(psi), cos(psi), t*sin(psi), t*cos(psi), sin(2*pi*t)*sin(psi) + ...]
-  // Near ecliptic beta ~ 0, parallax factor AL is approximately sin(2*pi*t - lambda0)*sin(psi)
+  // Design matrix X (K x 5): [sin(psi), cos(psi), t*sin(psi), t*cos(psi), parallax factor AL]
+  // AL parallax factor = f_alpha* sin(psi) + f_delta cos(psi) from Earth's position at each transit.
   const X = new Array(K);
   for (let k = 0; k < K; k++) {
     const sp = Math.sin(psi[k]);
     const cp = Math.cos(psi[k]);
-    const pf = Math.cos(2 * Math.PI * t[k]) * sp; // ecliptic plane parallax factor along scan
-    X[k] = [sp, cp, t[k] * sp, t[k] * cp, pf];
+    const [fa, fd] = parallaxFactors(t[k], raRad, decRad);
+    X[k] = [sp, cp, t[k] * sp, t[k] * cp, fa * sp + fd * cp];
   }
 
   // Normal matrix XtX (5x5) and Xts (5)
@@ -116,7 +137,7 @@ function loadRealStars() {
   const cosDec = Math.cos((dec0 * Math.PI) / 180);
 
   // Convert real stars to local tangent-plane coordinates (x, y) in arcseconds within [-180, +180]
-  // And estimate realistic per-transit AL error sigma_AL_transit (mas) directly from Gaia DR4 catalog errors
+  // And estimate realistic per-transit AL error sigma_AL_transit (mas) directly from Gaia catalog errors
   const stars = [];
   for (const s of raw.stars) {
     if (s.ra_error == null || s.dec_error == null || !s.astrometric_matched_transits || s.astrometric_matched_transits < 10) {
@@ -147,11 +168,11 @@ function loadRealStars() {
   return { meta: raw, stars };
 }
 
-// Generate realistic Gaia transit times (in years in [-2.75, +2.75]) and scan angles for a field
-// Gaia scans this sky patch in ~20-25 "visits" over 5.5 years; each visit has ~2 consecutive transits
+// Generate Gaia-like transit times (years in [-MISSION_YEARS/2, +MISSION_YEARS/2]) and scan angles for a field
+// Gaia scans this sky patch in ~20-25 "visits" over the mission span; each visit has ~2 consecutive transits
 // (preceding + following FOV separated by 106.5 min, or consecutive 6h spins) with similar scan angles.
 // Crucially, all stars in a small ~0.2 deg patch share nearly the SAME visit epochs (Gaia FOV = 0.7 deg)!
-function generateFieldScanSchedule(rng, avgTransits = 42) {
+function generateFieldScanSchedule(rng, avgTransits) {
   const nVisits = Math.max(12, Math.round(avgTransits / 2));
   const visits = [];
   for (let v = 0; v < nVisits; v++) {
@@ -166,38 +187,38 @@ function generateFieldScanSchedule(rng, avgTransits = 42) {
   return visits;
 }
 
-// Planet Nine apparent sky position (x_p9, y_p9) in arcseconds as a function of time t (years in [-2.75, 2.75])
-// Includes circular/Keplerian proper motion + Earth's annual parallax at ecliptic latitude betaDeg
-function p9PositionArcsec(t, x0, y0, distAU, inclAngleRad, betaDeg, phaseRad) {
+// Planet Nine apparent sky position (x_p9 = east, y_p9 = north) in arcseconds at time t (years from EPOCH_MID_YR)
+// Includes circular/Keplerian proper motion + Earth's annual parallax via the real parallax factors at the field (ra, dec)
+function p9PositionArcsec(t, x0, y0, distAU, inclAngleRad, raRad, decRad) {
   // Orbital speed v ~ sqrt(GM_sun / r) = 2*pi AU/yr / sqrt(r_AU)
   // Angular orbital proper motion (arcsec/yr) = (2*pi / distAU^(3/2)) * RAD_TO_ARCSEC
   const muOrbArcsecYr = ((2 * Math.PI) / Math.pow(distAU, 1.5)) * RAD_TO_ARCSEC;
   // Annual parallax amplitude (arcsec) = RAD_TO_ARCSEC / distAU
   const parArcsec = RAD_TO_ARCSEC / distAU;
-  const sinBeta = Math.sin((betaDeg * Math.PI) / 180);
+  const [fa, fd] = parallaxFactors(t, raRad, decRad);
 
-  const x = x0 + muOrbArcsecYr * Math.cos(inclAngleRad) * t + parArcsec * Math.cos(2 * Math.PI * t + phaseRad);
-  const y = y0 + muOrbArcsecYr * Math.sin(inclAngleRad) * t + parArcsec * sinBeta * Math.sin(2 * Math.PI * t + phaseRad);
+  const x = x0 + muOrbArcsecYr * Math.cos(inclAngleRad) * t + parArcsec * fa;
+  const y = y0 + muOrbArcsecYr * Math.sin(inclAngleRad) * t + parArcsec * fd;
   return [x, y];
 }
 
-// Evaluate ONE Monte Carlo trial of Planet Nine crossing a tiled field built from real Gaia DR4 stars
-// densityMult lets us test both exact Anticenter (1x = 41.5k/deg^2) and denser inner Milky Way (3x, 10x)
-function runTrial(rng, realStars, massEarth, distAU, densityMult = 1.0, betaDeg = 5.0, captureDetail = false) {
+// Evaluate ONE Monte Carlo trial of Planet Nine crossing a tiled field built from the real Gaia stars
+// densityMult lets us test the real field density (1x) and denser fields (3x, 10x)
+// field = { raRad, decRad, avgTransits } (from the real patch)
+function runTrial(rng, realStars, massEarth, distAU, densityMult, field, captureDetail = false) {
   const thetaE = einsteinRadiusMas(massEarth, distAU);
-  const visits = generateFieldScanSchedule(rng, 42);
+  const visits = generateFieldScanSchedule(rng, field.avgTransits);
   const K = visits.length;
   const times = visits.map((v) => v.t);
   const psis = visits.map((v) => v.psi);
 
-  // Random orbital inclination on sky (~15-25 deg to ecliptic) and annual phase
+  // Random direction of orbital motion on the sky (5-25 deg from east); parallax phase follows the real Earth position
   const inclAngleRad = ((15 + (rng() - 0.5) * 20) * Math.PI) / 180;
-  const phaseRad = rng() * 2 * Math.PI;
   const x0 = 0;
   const y0 = 0;
 
   // Compute P9 positions at every Gaia visit epoch
-  const p9Pos = times.map((t) => p9PositionArcsec(t, x0, y0, distAU, inclAngleRad, betaDeg, phaseRad));
+  const p9Pos = times.map((t) => p9PositionArcsec(t, x0, y0, distAU, inclAngleRad, field.raRad, field.decRad));
 
   // Bounding box of P9 path + 5 arcsec margin (beyond 5 arcsec, deflection is < ~13 uas for 6.2 M_E)
   const margin = 6.0; // arcsec
@@ -211,7 +232,7 @@ function runTrial(rng, realStars, massEarth, distAU, densityMult = 1.0, betaDeg 
   minX -= margin; maxX += margin;
   minY -= margin; maxY += margin;
 
-  // Tile our real 360" x 360" Gaia DR4 patch seamlessly across the bounding box (with random tile shifts/flips
+  // Tile our real 360" x 360" Gaia patch seamlessly across the bounding box (with random tile shifts/flips
   // to avoid periodic artifacts, preserving the EXACT real spatial density, magnitude & error distribution!)
   const tileSize = 360.0;
   const tx0 = Math.floor(minX / tileSize);
@@ -295,7 +316,7 @@ function runTrial(rng, realStars, massEarth, distAU, densityMult = 1.0, betaDeg 
           }
 
           // Project out Gaia's 5-parameter astrometric solution (position, PM, parallax)
-          const residAL = projectOut5Param(times, psis, sigAL);
+          const residAL = projectOut5Param(times, psis, sigAL, field.raRad, field.decRad);
           let postFitSnr2Star = 0;
           for (let k = 0; k < K; k++) {
             const z = residAL[k] / sigma;
@@ -354,8 +375,23 @@ function quantiles(arr) {
 
 function main() {
   const { meta, stars } = loadRealStars();
-  console.log(`Loaded ${stars.length} well-measured real Gaia DR4 stars from ${meta.table} (${meta.mirror})`);
-  console.log(`Field center: RA=${meta.center.ra} deg, Dec=${meta.center.dec} deg (Area=0.01 deg^2, usable density=${(stars.length / 0.01).toFixed(0)} stars/deg^2)`);
+  const tableUsed = meta.tableUsed || meta.table;
+  const release = meta.release || (/gaiadr4/i.test(tableUsed) ? "Gaia DR4" : /gaiadr3/i.test(tableUsed) ? "Gaia DR3" : null);
+  const relCfg = GAIA_RELEASES[release];
+  if (!relCfg) throw new Error(`Unknown Gaia release for table ${tableUsed}; add it to GAIA_RELEASES`);
+  if (release !== "Gaia DR4") console.warn(`WARNING: patch comes from ${tableUsed} (${release}), not DR4 — results are for ${release}.`);
+  MISSION_YEARS = relCfg.years;
+  EPOCH_MID_YR = relCfg.startYr + relCfg.years / 2;
+  const areaDeg2 = meta.area_deg2;
+  const density = stars.length / areaDeg2;
+  const medTransits = quantiles(stars.map((s) => s.nTrans)).median;
+  const raRad = meta.center.ra * DEG, decRad = meta.center.dec * DEG;
+  const eps = 23.439291 * DEG;
+  const fieldBetaDeg = Math.asin(Math.sin(decRad) * Math.cos(eps) - Math.cos(decRad) * Math.sin(eps) * Math.sin(raRad)) / DEG;
+  const field = { raRad, decRad, avgTransits: medTransits };
+  const ctx = { release, tableUsed, years: MISSION_YEARS, nStars: stars.length, density, medTransits, center: meta.center, fieldBetaDeg };
+  console.log(`Loaded ${stars.length} well-measured real ${release} stars from ${tableUsed} (${meta.mirror})`);
+  console.log(`Field center: RA=${meta.center.ra} deg, Dec=${meta.center.dec} deg (ecliptic beta=${fieldBetaDeg.toFixed(2)} deg, Area=${areaDeg2} deg^2, usable density=${density.toFixed(0)} stars/deg^2, median transits=${medTransits})`);
 
   // Print real per-transit AL error breakdown by G magnitude
   const magBins = [
@@ -365,37 +401,37 @@ function main() {
     [18, 19.5],
     [19.5, 21.5],
   ];
-  console.log("\n--- Real Gaia DR4 Star Precision Breakdown (0.1 x 0.1 deg Anticenter patch) ---");
+  console.log(`\n--- Real ${release} Star Precision Breakdown (${areaDeg2} deg^2 patch) ---`);
   const binStats = [];
   for (const [lo, hi] of magBins) {
     const sub = stars.filter((s) => s.g >= lo && s.g < hi);
     if (sub.length === 0) continue;
     const errs = quantiles(sub.map((s) => s.sigmaALTransitMas));
     const trans = quantiles(sub.map((s) => s.nTrans));
-    binStats.push({ range: `${lo}-${hi}`, count: sub.length, density: sub.length * 100, medSigmaMas: errs.median, medTransits: trans.median });
+    binStats.push({ range: `${lo}-${hi}`, count: sub.length, density: sub.length / areaDeg2, medSigmaMas: errs.median, medTransits: trans.median });
     console.log(
-      `  G in [${lo.toFixed(1)}, ${hi.toFixed(1)}): ${String(sub.length).padStart(3)} stars (${String(sub.length * 100).padStart(5)}/deg^2) | median transits = ${trans.median} | median per-transit sigma_AL = ${(errs.median * 1000).toFixed(0)} uas (${errs.median.toFixed(3)} mas)`
+      `  G in [${lo.toFixed(1)}, ${hi.toFixed(1)}): ${String(sub.length).padStart(3)} stars (${String(Math.round(sub.length / areaDeg2)).padStart(5)}/deg^2) | median transits = ${trans.median} | median per-transit sigma_AL = ${(errs.median * 1000).toFixed(0)} uas (${errs.median.toFixed(3)} mas)`
     );
   }
 
   // Run Monte Carlo grid across Masses, Distances, and Galactic densities
   const N_TRIALS = 200;
   const scenarios = [
-    // Exact downloaded Anticenter field (41,500 stars/deg^2)
+    // Real downloaded field density (1x)
     { label: "P9 nominal (Anticenter 1x)", mass: 6.2, dist: 460, dens: 1.0 },
     { label: "P9 closer (Anticenter 1x)", mass: 6.2, dist: 300, dens: 1.0 },
     { label: "P9 farther (Anticenter 1x)", mass: 6.2, dist: 650, dens: 1.0 },
     { label: "P9 heavy 10 M_E (Anticenter 1x)", mass: 10.0, dist: 460, dens: 1.0 },
     { label: "P9 heavy closer (Anticenter 1x)", mass: 10.0, dist: 300, dens: 1.0 },
     { label: "Planet X2 2 M_E (Anticenter 1x)", mass: 2.0, dist: 300, dens: 1.0 },
-    // Denser Milky Way plane (e.g., inner Galactic plane 3x = ~125k/deg^2, 10x = ~415k/deg^2)
+    // Denser fields: real patch replicated 3x / 10x (hypothetical densities)
     { label: "P9 nominal (Dense Plane 3x)", mass: 6.2, dist: 460, dens: 3.0 },
     { label: "P9 nominal (Bulge/Inner MW 10x)", mass: 6.2, dist: 460, dens: 10.0 },
     { label: "P9 heavy 10 M_E (Dense Plane 3x)", mass: 10.0, dist: 460, dens: 3.0 },
     { label: "P9 heavy 10 M_E (Inner MW 10x)", mass: 10.0, dist: 460, dens: 10.0 },
   ];
 
-  console.log(`\n--- Monte Carlo Feasibility Results (${N_TRIALS} trials/scenario, 5.5 yr Gaia DR4, exact 5-param fit subtracted) ---`);
+  console.log(`\n--- Monte Carlo Feasibility Results (${N_TRIALS} trials/scenario, ${MISSION_YEARS.toFixed(2)} yr ${release}, 5-param fit subtracted) ---`);
   const summaryRows = [];
   const rng = mulberry32(20261205);
 
@@ -409,7 +445,7 @@ function main() {
     let totalMultiStarHits = 0;
 
     for (let t = 0; t < N_TRIALS; t++) {
-      const res = runTrial(rng, stars, sc.mass, sc.dist, sc.dens, 5.0, false);
+      const res = runTrial(rng, stars, sc.mass, sc.dist, sc.dens, field, false);
       snrs.push(res.totalSnr);
       snrsRaw.push(res.totalSnrRaw);
       maxStarSnrs.push(res.maxSingleStarSnr);
@@ -445,7 +481,7 @@ function main() {
   // Capture one illustrative high-SNR trajectory for visualization
   let showcase = null;
   for (let tries = 0; tries < 50; tries++) {
-    const candidate = runTrial(rng, stars, 6.2, 460, 1.0, 5.0, true);
+    const candidate = runTrial(rng, stars, 6.2, 460, 1.0, field, true);
     if (!showcase || Math.abs(candidate.totalSnr - 3.5) < Math.abs(showcase.totalSnr - 3.5)) {
       showcase = candidate;
     }
@@ -455,8 +491,14 @@ function main() {
     generatedAt: new Date().toISOString(),
     field: meta.center,
     mirror: meta.mirror,
-    table: meta.table,
-    usableStarsIn0p01Deg2: stars.length,
+    table: tableUsed,
+    release,
+    missionYears: MISSION_YEARS,
+    fieldEclipticBetaDeg: Number(fieldBetaDeg.toFixed(3)),
+    areaDeg2,
+    usableStars: stars.length,
+    usableDensityPerDeg2: Math.round(density),
+    medianTransits: medTransits,
     binStats,
     scenarios: summaryRows,
     showcaseSummary: {
@@ -469,17 +511,17 @@ function main() {
   fs.writeFileSync(path.join(OUT_DIR, "feasibility_summary.json"), JSON.stringify(report, null, 2));
 
   // Generate clean SVG visualization of the real data + simulated path + sensitivity bars
-  const svg = generateSVG(binStats, summaryRows, showcase);
+  const svg = generateSVG(binStats, summaryRows, showcase, ctx);
   const svgPath = path.join(OUT_DIR, "feasibility_report.svg");
   fs.writeFileSync(svgPath, svg);
   console.log("\nSaved JSON summary and SVG chart to:", OUT_DIR);
 }
 
-function generateSVG(binStats, scenarios, showcase) {
+function generateSVG(binStats, scenarios, showcase, ctx) {
   const W = 1100, H = 740;
   const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
 
-  // Panel 1 (Top Left): Trajectory of Planet Nine (6.2 M_E, 460 AU) over 5.5 yr Gaia DR4
+  // Panel 1 (Top Left): Trajectory of Planet Nine (6.2 M_E, 460 AU) over the mission span
   const p1 = { x: 60, y: 80, w: 460, h: 270 };
   const pts = showcase.p9Pos;
   let minX = Math.min(...pts.map((p) => p[0])) - 40;
@@ -498,7 +540,7 @@ function generateSVG(binStats, scenarios, showcase) {
     })
     .join("\n");
 
-  // Panel 2 (Top Right): Real Gaia DR4 precision by G mag
+  // Panel 2 (Top Right): Real Gaia precision by G mag
   const p2 = { x: 580, y: 80, w: 470, h: 270 };
   const maxLogErr = Math.log10(3000);
   const minLogErr = Math.log10(30);
@@ -543,20 +585,20 @@ function generateSVG(binStats, scenarios, showcase) {
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
   <rect width="${W}" height="${H}" fill="#0f172a"/>
-  <text x="550" y="34" text-anchor="middle" fill="#f8fafc" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700">Planet Nine Astrometric Microlensing Feasibility in Real Gaia DR4 Data</text>
-  <text x="550" y="54" text-anchor="middle" fill="#94a3b8" font-family="Segoe UI, Arial, sans-serif" font-size="12.5">Field: Northern Galactic Plane × Ecliptic (RA=90.0°, Dec=+23.44°, 41,500 stars/deg², 5.5 yr DR4 epoch astrometry)</text>
+  <text x="550" y="34" text-anchor="middle" fill="#f8fafc" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700">Planet Nine Astrometric Microlensing Feasibility in Real ${esc(ctx.release)} Data</text>
+  <text x="550" y="54" text-anchor="middle" fill="#94a3b8" font-family="Segoe UI, Arial, sans-serif" font-size="12.5">Field: RA=${ctx.center.ra}°, Dec=${ctx.center.dec}° (β=${ctx.fieldBetaDeg.toFixed(1)}°), ${Math.round(ctx.density).toLocaleString("en-US")} usable stars/deg², ${ctx.years.toFixed(2)} yr ${esc(ctx.release)} (simulated epochs)</text>
 
   <!-- Panel 1 -->
   <rect x="${p1.x}" y="${p1.y}" width="${p1.w}" height="${p1.h}" rx="8" fill="#1e293b" stroke="#334155"/>
-  <text x="${p1.x + 12}" y="${p1.y + 20}" fill="#f1f5f9" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600">Simulated 5.5-yr P9 Parallax Loops (6.2 M⊕, 460 AU)</text>
-  <text x="${p1.x + 12}" y="${p1.y + 36}" fill="#94a3b8" font-family="Segoe UI, Arial, sans-serif" font-size="11">Example trial SNR=${showcase.totalSnr.toFixed(2)}σ | dots = nudged Gaia DR4 stars (orange ≥2σ, yellow ≥1σ)</text>
+  <text x="${p1.x + 12}" y="${p1.y + 20}" fill="#f1f5f9" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600">Simulated ${ctx.years.toFixed(1)}-yr P9 Parallax Loops (6.2 M⊕, 460 AU)</text>
+  <text x="${p1.x + 12}" y="${p1.y + 36}" fill="#94a3b8" font-family="Segoe UI, Arial, sans-serif" font-size="11">Example trial SNR=${showcase.totalSnr.toFixed(2)}σ | dots = nudged ${esc(ctx.release)} stars (orange ≥2σ, yellow ≥1σ)</text>
   <path d="${pathD}" fill="none" stroke="#60a5fa" stroke-width="1.4" stroke-opacity="0.7"/>
   ${starDots}
 
   <!-- Panel 2 -->
   <rect x="${p2.x}" y="${p2.y}" width="${p2.w}" height="${p2.h}" rx="8" fill="#1e293b" stroke="#334155"/>
-  <text x="${p2.x + 12}" y="${p2.y + 20}" fill="#f1f5f9" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600">Real Gaia DR4 Per-Transit AL Precision (Log Scale)</text>
-  <text x="${p2.x + 12}" y="${p2.y + 36}" fill="#94a3b8" font-family="Segoe UI, Arial, sans-serif" font-size="11">Derived from 415 real stars in 0.1°×0.1° patch (median 42 transits)</text>
+  <text x="${p2.x + 12}" y="${p2.y + 20}" fill="#f1f5f9" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600">Real ${esc(ctx.release)} Per-Transit AL Precision (Log Scale, inferred)</text>
+  <text x="${p2.x + 12}" y="${p2.y + 36}" fill="#94a3b8" font-family="Segoe UI, Arial, sans-serif" font-size="11">Derived from ${ctx.nStars} real stars in ${ctx.density ? (ctx.nStars / ctx.density).toFixed(3) : "?"} deg² patch (median ${ctx.medTransits} transits)</text>
   ${bars2}
 
   <!-- Panel 3 -->
@@ -570,4 +612,4 @@ function generateSVG(binStats, scenarios, showcase) {
 </svg>`;
 }
 
-main();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

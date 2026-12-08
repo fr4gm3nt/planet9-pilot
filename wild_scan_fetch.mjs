@@ -302,14 +302,17 @@ async function main() {
   for (const nightMjd of distinctNights) {
     const firstOnNight = chosen.find((w) => Math.floor(w.mjd) === nightMjd);
     try {
-      const sb = await querySkyBoT(TARGET_RA, TARGET_DEC, firstOnNight.mjd, 0.08);
+      // Retry once; on a second failure keep the night with skybotFailed so the scanner reports UNVERIFIED, not UNKNOWN.
+      const sb = await querySkyBoT(TARGET_RA, TARGET_DEC, firstOnNight.mjd, 0.08)
+        .catch(() => querySkyBoT(TARGET_RA, TARGET_DEC, firstOnNight.mjd, 0.08));
       skybotByNight.push(sb);
       console.log(`   Night MJD ${firstOnNight.mjd.toFixed(4)} (${new Date((firstOnNight.mjd - 40587) * 86400000).toISOString().slice(0, 10)}): ${sb.count} known Solar System objects in 4.8' cone!`);
       sb.objects.forEach((o) => {
         console.log(`     -> ${o.name} (${o.objClass}, V=${o.vMag}, d=${o.distFromCenterArcsec.toFixed(1)}", rate=(${o.dRaArcsecHr.toFixed(1)}, ${o.dDecArcsecHr.toFixed(1)})"/h, Dh=${o.helioDistAU} AU)`);
       });
     } catch (e) {
-      console.log(`   SkyBoT error on MJD ${firstOnNight.mjd.toFixed(4)}:`, e.message);
+      console.log(`   SkyBoT error on MJD ${firstOnNight.mjd.toFixed(4)} (after 1 retry):`, e.message);
+      skybotByNight.push({ jd: firstOnNight.mjd + 2400000.5, mjd: firstOnNight.mjd, count: 0, objects: [], skybotFailed: true, error: e.message });
     }
   }
 

@@ -7,6 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { eclToInv } from "./nox_nbody_constraints.mjs"; // invariable-plane rotation (Omega=107.582, i=1.578 deg)
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEG = Math.PI / 180;
@@ -98,6 +99,8 @@ function parseMpcorbLine(line) {
     arcYears = parseInt(mDays[1], 10) / 365.25;
   }
 
+  // NOTE: "discYear" = provisional-designation year if the name carries one, else the FIRST OBSERVATION year of the
+  // arc (which can be a precovery), else the last-observation year. It is not an official discovery date.
   let discYear = firstYear;
   const mProv = name.match(/\b(19\d{2}|20\d{2})\s+[A-Z]{2}/);
   if (mProv) discYear = parseInt(mProv[1], 10);
@@ -119,9 +122,12 @@ function parseMpcorbLine(line) {
   const eqNow = eclToEq(lonNow, latNow);
   const galNow = eqToGal(eqNow.ra, eqNow.dec);
 
-  const px = Math.sin(incR) * Math.sin(OmR);
-  const py = -Math.sin(incR) * Math.cos(OmR);
-  const pz = Math.cos(incR);
+  // Orbit pole: ecliptic components, and components in the INVARIABLE-plane frame (used for all pole tests)
+  const pxE = Math.sin(incR) * Math.sin(OmR);
+  const pyE = -Math.sin(incR) * Math.cos(OmR);
+  const pzE = Math.cos(incR);
+  const [px, py, pz] = eclToInv([pxE, pyE, pzE]);
+  const incInv = Math.acos(Math.max(-1, Math.min(1, pz))) * RAD;
 
   const omR = omega * DEG;
   const ex = Math.cos(OmR) * Math.cos(omR) - Math.sin(OmR) * Math.sin(omR) * Math.cos(incR);
@@ -134,8 +140,15 @@ function parseMpcorbLine(line) {
     desig, name, H, M, omega, Omega, inc, e, a, q, Q, varpi,
     U, uStr, nObs, nOpp, arcStr, arcYears, rms, discYear, firstYear, lastObs,
     rNow, lonNow, latNow, raNow: eqNow.ra, decNow: eqNow.dec, galL: galNow.l, galB: galNow.b,
-    px, py, pz, periLonTrue, periLatTrue
+    px, py, pz, pxE, pyE, pzE, incInv, periLonTrue, periLatTrue
   };
+}
+
+// Ecliptic orbit (inc, Omega) -> pole (x, y) components in the invariable frame
+function poleInvXY(incDeg, OmDeg) {
+  const i = incDeg * DEG, O = OmDeg * DEG;
+  const [x, y] = eclToInv([Math.sin(i) * Math.sin(O), -Math.sin(i) * Math.cos(O), Math.cos(i)]);
+  return [x, y];
 }
 
 function makeRng(seed = 20261207) {
@@ -184,16 +197,65 @@ function kuiperTest(anglesDeg) {
   return { V, Vstar, pVal: Math.max(1e-12, Math.min(1, p)) };
 }
 
-// Fisher's combined probability test for k=2 independent p-values: X = -2 (ln p1 + ln p2) ~ chi2(4)
-// Exact survival function for chi2(df=4): P(X >= x) = (1 + x/2) * exp(-x/2)
-function fisherCombine2(p1, p2) {
-  const x = -2 * (Math.log(Math.max(1e-15, p1)) + Math.log(Math.max(1e-15, p2)));
-  return Math.min(1, (1 + x / 2) * Math.exp(-x / 2));
+// Inclination-matched control pools (inclination w.r.t. the invariable plane, +-3 deg, widened if sparse)
+function buildIncPools(objs, controlObjs) {
+  return objs.map((o) => {
+    let pool = controlObjs.filter((c) => Math.abs(c.incInv - o.incInv) <= 3.0);
+    if (pool.length < 25) pool = controlObjs.filter((c) => Math.abs(c.incInv - o.incInv) <= 6.0);
+    if (pool.length < 15) pool = controlObjs;
+    return pool;
+  });
+}
+
+// Joint (varpi-clustering + mean-pole) Monte-Carlo test that PRESERVES the dependence between the two statistics
+// (both depend on Omega): each synthetic object is drawn as ONE object, so its varpi and its pole move together.
+//   mode "iso":  rotate each real orbit rigidly about the invariable pole by a random phi (keeps i, e, omega):
+//                pole node -> node + phi, varpi -> varpi + phi.
+//                ponytail: varpi shift = phi is exact for rotation about the ecliptic pole; off by O(1.6 deg) here.
+//   mode "bias": draw one inclination-matched control TNO per object; pole = control pole, varpi = control's current
+//                longitude - a resampled observed (lon - varpi) offset (same sky-bias treatment as the varpi MC).
+// Statistic: min(p_varpi, p_pole) with both marginal p-values ranked within the same MC draws.
+export function jointDependenceMC(etnos, pools, offsets, trials, rng, mode) {
+  const n = etnos.length;
+  if (n < 4) return { pJoint: 1, pVarpi: 1, pPole: 1 };
+  const obsR1 = rayleighHarmonic(etnos.map((o) => o.varpi), 1).R;
+  let ox = 0, oy = 0;
+  for (const o of etnos) { ox += o.px; oy += o.py; }
+  const obsPole = Math.hypot(ox, oy) / n;
+  const r1s = new Float64Array(trials), poles = new Float64Array(trials);
+  const vp = new Array(n);
+  for (let t = 0; t < trials; t++) {
+    let bx = 0, by = 0;
+    for (let i = 0; i < n; i++) {
+      if (mode === "iso") {
+        const phi = rng() * 2 * Math.PI, c = Math.cos(phi), sn = Math.sin(phi);
+        const o = etnos[i];
+        bx += o.px * c - o.py * sn;
+        by += o.px * sn + o.py * c;
+        vp[i] = o.varpi + phi * RAD;
+      } else {
+        const pool = pools[i];
+        const ctl = pool[Math.floor(rng() * pool.length)];
+        bx += ctl.px;
+        by += ctl.py;
+        vp[i] = ctl.lonNow - offsets[Math.floor(rng() * n)];
+      }
+    }
+    r1s[t] = rayleighHarmonic(vp, 1).R;
+    poles[t] = Math.hypot(bx, by) / n;
+  }
+  const sR = Float64Array.from(r1s).sort(), sP = Float64Array.from(poles).sort();
+  const countGE = (sorted, x) => { let lo = 0, hi = sorted.length; while (lo < hi) { const m = (lo + hi) >> 1; if (sorted[m] < x) lo = m + 1; else hi = m; } return sorted.length - lo; };
+  const pv = (sorted, x) => (countGE(sorted, x) + 1) / (trials + 1);
+  const pObs = Math.min(pv(sR, obsR1), pv(sP, obsPole));
+  let ge = 0;
+  for (let t = 0; t < trials; t++) if (Math.min(pv(sR, r1s[t]), pv(sP, poles[t])) <= pObs) ge++;
+  return { pJoint: (ge + 1) / (trials + 1), pVarpi: pv(sR, obsR1), pPole: pv(sP, obsPole) };
 }
 
 // 3D Orbital Pole test with:
 //  (a) Hotelling T^2 vs (0,0)
-//  (b) Isotropic random-Omega MC (keeps observed inclinations)
+//  (b) Isotropic random-node MC about the INVARIABLE pole (keeps observed inclinations w.r.t. the invariable plane)
 //  (c) Inclination-matched Control-TNO MC (draws from real discovered control TNOs in same inclination bins!
 //      Directly tests whether ETNO pole tilt EXCEEDS survey-footprint + invariable-plane bias!)
 function poleBiasMC(objs, controlObjs, trials = 20000, rng) {
@@ -222,13 +284,8 @@ function poleBiasMC(objs, controlObjs, trials = 20000, rng) {
     pHotelling = Math.pow(1 + (2 * F) / d2, -d2 / 2);
   }
 
-  // Build inclination-matched pools from controlObjs (within +-3 deg of each ETNO's inclination)
-  const pools = objs.map((o) => {
-    let pool = controlObjs.filter((c) => Math.abs(c.inc - o.inc) <= 3.0);
-    if (pool.length < 25) pool = controlObjs.filter((c) => Math.abs(c.inc - o.inc) <= 6.0);
-    if (pool.length < 15) pool = controlObjs;
-    return pool;
-  });
+  // Build inclination-matched pools from controlObjs (within +-3 deg of each ETNO's invariable-plane inclination)
+  const pools = buildIncPools(objs, controlObjs);
 
   // Compute expected survey-biased control mean pole for this exact inclination distribution!
   let cmx = 0, cmy = 0;
@@ -243,7 +300,7 @@ function poleBiasMC(objs, controlObjs, trials = 20000, rng) {
   const ctrlExpNode = ((Math.atan2(cmx, -cmy) * RAD) % 360 + 360) % 360;
   const obsDiffFromCtrl = Math.hypot(mx - cmx, my - cmy);
 
-  const sinIs = objs.map((o) => Math.sin(o.inc * DEG));
+  const sinIs = objs.map((o) => Math.sin(o.incInv * DEG));
   let geIso = 0, geCtrlMag = 0, geCtrlDiff = 0;
   for (let t = 0; t < trials; t++) {
     let ix = 0, iy = 0, bx = 0, by = 0;
@@ -274,7 +331,7 @@ function poleBiasMC(objs, controlObjs, trials = 20000, rng) {
   };
 }
 
-// Forward-model Sky-Bias MC for varpi + Joint Fisher (varpi + inc-matched pole)
+// Forward-model Sky-Bias MC for varpi + dependence-preserving joint MC (varpi + inc-matched pole)
 function fullBiasTest(etnos, controlDeep, trials = 20000, rng) {
   const n = etnos.length;
   const obsR1 = rayleighHarmonic(etnos.map((o) => o.varpi), 1);
@@ -302,8 +359,9 @@ function fullBiasTest(etnos, controlDeep, trials = 20000, rng) {
   const pBiasR1 = (geR1 + 1) / (trials + 1);
   const pBiasR2 = (geR2 + 1) / (trials + 1);
   const pBiasK = (geK + 1) / (trials + 1);
-  const pJointUniform = fisherCombine2(obsR1.pVal, pole.pIsoMC);
-  const pJointBias = fisherCombine2(pBiasR1, pole.pCtrlMagMC);
+  const pools = buildIncPools(etnos, controlDeep);
+  const pJointUniform = jointDependenceMC(etnos, pools, offsets, trials, rng, "iso").pJoint;
+  const pJointBias = jointDependenceMC(etnos, pools, offsets, trials, rng, "bias").pJoint;
 
   return {
     n,
@@ -357,7 +415,7 @@ function main() {
     }
   }
 
-  console.log("=== 1. YEAR-BY-YEAR MPC Distant.txt INFLUX (2015-2026) ===");
+  console.log("=== 1. YEAR-BY-YEAR MPC Distant.txt INFLUX (2015-2026; year = designation year, else first-obs year incl. precoveries) ===");
   for (const y of Object.keys(byYear).sort()) {
     const b = byYear[y];
     console.log(`  ${y}: total=${String(b.total).padStart(4)} (1-opp=${String(b.oneOpp).padStart(4)}, multi=${String(b.multiOpp).padStart(4)}) | ETNO(a>=150,q>=38): 1-opp=${b.etno1opp}, multi=${b.etnoMulti}`);
@@ -381,9 +439,19 @@ function main() {
     console.log(`\n  [${s.label}] N=${res.n}`);
     console.log(`    ϖ unimodal: <ϖ>=${res.varpi.meanDeg.toFixed(1)}° R=${res.varpi.R.toFixed(3)} | p_unif=${res.varpi.pVal.toExponential(2)} | p_biasMC=${res.varpi.pBiasMC.toExponential(2)}`);
     console.log(`    2ϖ bimodal: axis=${res.bimodal.meanDeg.toFixed(1)}°/${(res.bimodal.meanDeg+180).toFixed(1)}° R2=${res.bimodal.R.toFixed(3)} | p_unif=${res.bimodal.pVal.toExponential(2)} | p_biasMC=${res.bimodal.pBiasMC.toExponential(2)}`);
-    console.log(`    3D Pole:    obs i=${res.pole.meanIncDeg.toFixed(2)}° Ω=${res.pole.meanNodeDeg.toFixed(1)}° | inc-matched ctrl i=${res.pole.ctrlExpectedIncDeg.toFixed(2)}° Ω=${res.pole.ctrlExpectedNodeDeg.toFixed(1)}° | excess=${res.pole.excessPoleDeg.toFixed(2)}°`);
+    console.log(`    3D Pole (w.r.t. invariable plane): obs i=${res.pole.meanIncDeg.toFixed(2)}° Ω=${res.pole.meanNodeDeg.toFixed(1)}° | inc-matched ctrl i=${res.pole.ctrlExpectedIncDeg.toFixed(2)}° Ω=${res.pole.ctrlExpectedNodeDeg.toFixed(1)}° | excess=${res.pole.excessPoleDeg.toFixed(2)}°`);
     console.log(`                p_iso=${res.pole.pIsoMC.toExponential(2)} | p_ctrlMagMC=${res.pole.pCtrlMagMC.toExponential(2)} | p_ctrlDiffMC=${res.pole.pCtrlDiffMC.toExponential(2)}`);
-    console.log(`    JOINT (ϖ+Pole): p_unif=${res.pJointUniform.toExponential(2)} | p_biasMC=${res.pJointBias.toExponential(2)}`);
+    console.log(`    JOINT (ϖ+Pole, dependence-preserving MC): p_iso=${res.pJointUniform.toExponential(2)} | p_biasMC=${res.pJointBias.toExponential(2)}`);
+  }
+  // Multiple testing: the same joint test is run on N_CUTS overlapping sample cuts -> Bonferroni factor N_CUTS.
+  const N_CUTS = sampleDefs.length;
+  console.log(`\n  Look-elsewhere: ${N_CUTS} sample cuts × 2 joint tests (iso, bias) = ${2 * N_CUTS} joint p-values. Bonferroni (×${N_CUTS} per test):`);
+  for (const s of sampleDefs) {
+    const st = stats[s.key];
+    st.nCuts = N_CUTS;
+    st.pJointUniformBonf = Math.min(1, N_CUTS * st.pJointUniform);
+    st.pJointBiasBonf = Math.min(1, N_CUTS * st.pJointBias);
+    console.log(`    ${s.label.padEnd(46)} p_iso,Bonf=${st.pJointUniformBonf.toExponential(2)} | p_bias,Bonf=${st.pJointBiasBonf.toExponential(2)}`);
   }
 
   // Temporal evolution of BB19 (exact cumulative + post-2016)
@@ -411,13 +479,20 @@ function main() {
   const ourCamps = ledger.campaigns || [];
   const ourOrbits = JSON.parse(fs.readFileSync(path.join(__dirname, "results", "precovery_3opp_orbits.json"), "utf8"));
 
-  // Compute P9 canonical track (i=16, Omega=97, aphelion=67) AND empirical BB19 pole track (i=16, Omega=116)
+  // Compute P9 canonical track (ASSUMED i=16, Omega=97, aphelion=67) AND an "empirical" track with ASSUMED i=16 and
+  // Omega = ecliptic node of the BB19 mean orbit pole (computed below).
+  // Latitude of the point at ecliptic longitude lon on a great circle (i, Omega): tan(beta) = tan(i) sin(lon - Omega)
+  // (exact; asin(sin i sin(.)) would only hold for the argument of latitude u, not for lon).
+  const trackLat = (incDeg, OmDeg, lonDeg) => Math.atan(Math.tan(incDeg * DEG) * Math.sin((lonDeg - OmDeg) * DEG)) * RAD;
+  let ex = 0, ey = 0;
+  for (const o of etnoBB19) { ex += o.pxE; ey += o.pyE; }
+  const empNode = ((Math.atan2(ex, -ey) * RAD) % 360 + 360) % 360; // ecliptic node of BB19 mean pole
   const sectors = [];
   const meanCtrlPerSec = ctrlDeep.length / 24;
   for (let lon = 7.5; lon < 360; lon += 15) {
-    const betaP9 = Math.asin(Math.sin(16 * DEG) * Math.sin((lon - 97) * DEG)) * RAD;
+    const betaP9 = trackLat(16, 97, lon);
     const sky = eclToGal(lon, betaP9);
-    const betaEmp = Math.asin(Math.sin(16 * DEG) * Math.sin((lon - 116) * DEG)) * RAD;
+    const betaEmp = trackLat(16, empNode, lon);
     const skyEmp = eclToGal(lon, betaEmp);
     const inSec = (ang) => Math.abs(((ang - lon + 540) % 360) - 180) <= 7.5;
 
@@ -431,7 +506,7 @@ function main() {
 
     // Priority score for UNSCANNED Rubin/DECam Nox aphelion search:
     // Model A (BB21/24 canonical aphelion λ=67°±35°) + Model B (q>=45 empirical <ϖ>=49°±35°)
-    // Penalize Galactic plane |b|<15°, penalize high Northern Dec > +20° (inaccessible to Rubin),
+    // Penalize (NOT exclude) Galactic plane |b|<20° (x0.55 for 12-20°, x0.12 below 12°), penalize high Northern Dec > +20° (inaccessible to Rubin),
     // reward low historical survey coverage AND low our-own Rubin coverage!
     const dCanon = Math.abs(((lon - 67 + 540) % 360) - 180);
     const dQ45 = Math.abs(((lon - stats.etnoQ45.varpi.meanDeg + 540) % 360) - 180);
@@ -452,9 +527,9 @@ function main() {
   }
 
   const topZones = [...sectors].sort((a, b) => b.score - a.score).slice(0, 6);
-  console.log("\n=== 3. TOP 6 UNSCANNED RUBIN/DECAM NOX PRIORITY ZONES ===");
+  console.log("\n=== 3. TOP 6 SCORED RUBIN/DECAM NOX PRIORITY ZONES (heuristic score) ===");
   for (const z of topZones) {
-    console.log(`  ★ λ=${z.lon.toFixed(1).padStart(5)}° | BB21: RA=${z.ra.toFixed(1)}°, Dec=${z.dec.toFixed(1)}° (EmpΩ116: RA=${z.raEmp.toFixed(1)}°, Dec=${z.decEmp.toFixed(1)}°) | ${z.constellation.padEnd(18)} | |b|=${Math.abs(z.galB).toFixed(0)}° | S=${z.surveyRatio}x | OurRubin=${z.ourRubin} | Score=${z.score}`);
+    console.log(`  ★ λ=${z.lon.toFixed(1).padStart(5)}° | BB21: RA=${z.ra.toFixed(1)}°, Dec=${z.dec.toFixed(1)}° (EmpΩ${empNode.toFixed(0)}: RA=${z.raEmp.toFixed(1)}°, Dec=${z.decEmp.toFixed(1)}°) | ${z.constellation.padEnd(18)} | |b|=${Math.abs(z.galB).toFixed(0)}° | S=${z.surveyRatio}x | OurRubin=${z.ourRubin} | Score=${z.score}`);
   }
 
   // Save full JSON
@@ -471,6 +546,9 @@ function main() {
       sednoidsMulti: sednoidsMulti.length
     },
     yearlyInflux: byYear,
+    yearNote: "year = provisional-designation year, else first-observation year of the arc (may be a precovery)",
+    poleFrame: "pole tests (px, py, i, node) are w.r.t. the invariable plane (Omega=107.582, i=1.578 deg on J2000 ecliptic)",
+    empiricalTrackNodeEcl: +empNode.toFixed(1),
     stats,
     eraSeries,
     sectors,
@@ -489,7 +567,7 @@ function main() {
   const p1x = 22, p1y = 74, p1w = 648, p1h = 378;
   svg += `<rect x="${p1x}" y="${p1y}" width="${p1w}" height="${p1h}" rx="12" fill="#0f172a" stroke="#1e293b" stroke-width="1.5"/>`;
   svg += `<text x="${p1x + p1w / 2}" y="${p1y + 26}" text-anchor="middle" fill="#f8fafc" font-size="14.5" font-weight="bold">1. Temporal Evolution (BB19 Cut: a≥150, q≥40, i≤40, nOpp≥2)</text>`;
-  svg += `<text x="${p1x + p1w / 2}" y="${p1y + 44}" text-anchor="middle" fill="#94a3b8" font-size="11">Perihelion R₁ erodes as 2017–2026 ETNOs arrive at ⟨ϖ⟩≈250°, while 3D Orbital Pole holds at Ω≈116°</text>`;
+  svg += `<text x="${p1x + p1w / 2}" y="${p1y + 44}" text-anchor="middle" fill="#94a3b8" font-size="11">R₁: ${eraSeries[0].R1} (${eraSeries[0].label}) → ${eraSeries[4].R1} (${eraSeries[4].label}) | pole node (inv. frame): ${eraSeries[0].poleNode}° → ${eraSeries[4].poleNode}° | year = desig./first-obs year</text>`;
 
   const cumEras = eraSeries.slice(0, 5);
   const g1x = p1x + 58, g1y = p1y + 68, g1w = p1w - 116, g1h = 205;
@@ -534,14 +612,15 @@ function main() {
 
   // Callout box at bottom of Panel 1
   const post16 = eraSeries[5];
+  const r1opp = rayleighHarmonic(etno1opp.map((o) => o.varpi), 1);
   svg += `<rect x="${p1x + 20}" y="${p1y + 314}" width="${p1w - 40}" height="50" rx="7" fill="#131c31" stroke="#334155"/>`;
-  svg += `<text x="${p1x + 32}" y="${p1y + 334}" fill="#e2e8f0" font-size="11"><tspan fill="#f43f5e" font-weight="bold">2017–2026 Post-P9 Discoveries (N=${post16.n}):</tspan> ⟨ϖ⟩ = ${post16.meanVarpi}° (anti-cluster!), yet pole node stays Ω=${post16.poleNode}°</text>`;
-  svg += `<text x="${p1x + 32}" y="${p1y + 353}" fill="#94a3b8" font-size="10.5">Raw Distant.txt (N=54) is contaminated by ${etno1opp.length} 1-opp objects (2026 spring burst at λ≈210°–285°, ⟨ϖ⟩=258°, p=0.004).</text>`;
+  svg += `<text x="${p1x + 32}" y="${p1y + 334}" fill="#e2e8f0" font-size="11"><tspan fill="#f43f5e" font-weight="bold">2017–2026 Post-P9 Discoveries (N=${post16.n}):</tspan> ⟨ϖ⟩ = ${post16.meanVarpi}° (R₁=${post16.R1}, p=${post16.pVarpi.toExponential(1)}), pole node (inv.) Ω=${post16.poleNode}°</text>`;
+  svg += `<text x="${p1x + 32}" y="${p1y + 353}" fill="#94a3b8" font-size="10.5">Raw ETNO cut (N=${etnoRaw.length}) includes ${etno1opp.length} 1-opp objects: ⟨ϖ⟩=${r1opp.meanDeg.toFixed(0)}°, R₁=${r1opp.R.toFixed(2)}, p_unif=${r1opp.pVal.toExponential(1)}.</text>`;
 
   // ---- PANEL 2 (TOP RIGHT): 3D ORBITAL POLE PROJECTION (px, py) ----
   const p2x = 690, p2y = 74, p2w = 648, p2h = 378;
   svg += `<rect x="${p2x}" y="${p2y}" width="${p2w}" height="${p2h}" rx="12" fill="#0f172a" stroke="#1e293b" stroke-width="1.5"/>`;
-  svg += `<text x="${p2x + p2w / 2}" y="${p2y + 26}" text-anchor="middle" fill="#f8fafc" font-size="14.5" font-weight="bold">2. 3D Orbital Pole Plane: (sin i sin Ω, -sin i cos Ω) — Bias vs Signal</text>`;
+  svg += `<text x="${p2x + p2w / 2}" y="${p2y + 26}" text-anchor="middle" fill="#f8fafc" font-size="14.5" font-weight="bold">2. Orbital Pole Plane (invariable frame): (sin i sin Ω, -sin i cos Ω)</text>`;
   svg += `<text x="${p2x + p2w / 2}" y="${p2y + 44}" text-anchor="middle" fill="#94a3b8" font-size="11">Comparing ETNO Mean Pole against Invariable Plane &amp; Survey-Biased Control Populations</text>`;
 
   const cx2 = p2x + 210, cy2 = p2y + 212, R2px = 142, maxSin = 0.55; // ~33 deg
@@ -562,22 +641,27 @@ function main() {
   // Plot XMM-KBO-5 pole!
   const kbo5 = ourOrbits.find((x) => x.id === "XMM-KBO-5");
   if (kbo5) {
-    const i5 = kbo5.orbit3Opp.i_deg * DEG, om5 = kbo5.orbit3Opp.Omega_deg * DEG;
-    const px = cx2 + (Math.sin(i5) * Math.sin(om5) / maxSin) * R2px;
-    const py = cy2 - (-Math.sin(i5) * Math.cos(om5) / maxSin) * R2px;
+    const [k5x, k5y] = poleInvXY(kbo5.orbit3Opp.i_deg, kbo5.orbit3Opp.Omega_deg);
+    const px = cx2 + (k5x / maxSin) * R2px;
+    const py = cy2 - (k5y / maxSin) * R2px;
     svg += `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="5.5" fill="#38ef7d" stroke="#fff" stroke-width="1.4"/>`;
   }
 
-  // Mean pole vectors: Control Hot Classical, Inc-Matched Control, ETNO BB19, and BB21 P9 plane!
+  // Mean pole vectors (all in the invariable frame): Cold Classicals, Inc-Matched Control, ETNO BB19, and BB21 P9 plane
+  let cxs = 0, cys = 0;
+  for (const o of ctrlCold) { cxs += o.px; cys += o.py; }
+  cxs /= Math.max(1, ctrlCold.length); cys /= Math.max(1, ctrlCold.length);
+  const coldInc = Math.asin(Math.min(1, Math.hypot(cxs, cys))) * RAD, coldNode = ((Math.atan2(cxs, -cys) * RAD) % 360 + 360) % 360;
+  const xyOf = (iDeg, omDeg) => [Math.sin(iDeg * DEG) * Math.sin(omDeg * DEG), -Math.sin(iDeg * DEG) * Math.cos(omDeg * DEG)];
   const poleVecs = [
-    { name: "Cold Class (1.2°, Ω=93°)", i: 1.19, om: 92.7, col: "#94a3b8" },
-    { name: `Inc-Match Ctrl (${stats.etnoBB19.pole.ctrlExpectedIncDeg.toFixed(1)}°, Ω=${stats.etnoBB19.pole.ctrlExpectedNodeDeg.toFixed(0)}°)`, i: stats.etnoBB19.pole.ctrlExpectedIncDeg, om: stats.etnoBB19.pole.ctrlExpectedNodeDeg, col: "#a855f7" },
-    { name: `ETNO BB19 (${stats.etnoBB19.pole.meanIncDeg.toFixed(1)}°, Ω=${stats.etnoBB19.pole.meanNodeDeg.toFixed(0)}°)`, i: stats.etnoBB19.pole.meanIncDeg, om: stats.etnoBB19.pole.meanNodeDeg, col: "#38bdf8" },
-    { name: "BB21 P9 Plane (16°, Ω=97°)", i: 16.0, om: 97.0, col: "#f43f5e" }
+    { name: `Cold Class N=${ctrlCold.length} (${coldInc.toFixed(1)}°, Ω=${coldNode.toFixed(0)}°)`, xy: [cxs, cys], col: "#94a3b8" },
+    { name: `Inc-Match Ctrl (${stats.etnoBB19.pole.ctrlExpectedIncDeg.toFixed(1)}°, Ω=${stats.etnoBB19.pole.ctrlExpectedNodeDeg.toFixed(0)}°)`, xy: xyOf(stats.etnoBB19.pole.ctrlExpectedIncDeg, stats.etnoBB19.pole.ctrlExpectedNodeDeg), col: "#a855f7" },
+    { name: `ETNO BB19 (${stats.etnoBB19.pole.meanIncDeg.toFixed(1)}°, Ω=${stats.etnoBB19.pole.meanNodeDeg.toFixed(0)}°)`, xy: xyOf(stats.etnoBB19.pole.meanIncDeg, stats.etnoBB19.pole.meanNodeDeg), col: "#38bdf8" },
+    { name: "BB21 P9 Plane (ecl. 16°, Ω=97°)", xy: poleInvXY(16, 97), col: "#f43f5e" }
   ];
   for (const pv of poleVecs) {
-    const px = cx2 + (Math.sin(pv.i * DEG) * Math.sin(pv.om * DEG) / maxSin) * R2px;
-    const py = cy2 - (-Math.sin(pv.i * DEG) * Math.cos(pv.om * DEG) / maxSin) * R2px;
+    const px = cx2 + (pv.xy[0] / maxSin) * R2px;
+    const py = cy2 - (pv.xy[1] / maxSin) * R2px;
     svg += `<line x1="${cx2}" y1="${cy2}" x2="${px.toFixed(1)}" y2="${py.toFixed(1)}" stroke="${pv.col}" stroke-width="2.2"/>`;
     svg += `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="4.5" fill="${pv.col}" stroke="#fff" stroke-width="1"/>`;
   }
@@ -587,16 +671,16 @@ function main() {
   svg += `<rect x="${tx}" y="${ty}" width="258" height="286" rx="8" fill="#131c31" stroke="#1e293b"/>`;
   svg += `<text x="${tx + 12}" y="${ty + 22}" fill="#38bdf8" font-size="11.5" font-weight="bold">BIAS-CORRECTED MC RESULTS (20k)</text>`;
   const rows = [
-    ["BB19 (N=26, q≥40):", null],
+    [`BB19 (N=${stats.etnoBB19.n}, q≥40):`, null],
     ["  ϖ p_unif / p_bias:", `${stats.etnoBB19.varpi.pVal.toFixed(2)} / ${stats.etnoBB19.varpi.pBiasMC.toFixed(2)}`],
     ["  Pole i / Ctrl i:", `${stats.etnoBB19.pole.meanIncDeg.toFixed(1)}° vs ${stats.etnoBB19.pole.ctrlExpectedIncDeg.toFixed(1)}°`],
     ["  Pole p_iso / p_ctrl:", `${stats.etnoBB19.pole.pIsoMC.toFixed(3)} / ${stats.etnoBB19.pole.pCtrlMagMC.toFixed(3)}`],
-    ["  JOINT p_bias:", `${stats.etnoBB19.pJointBias.toFixed(3)}`],
-    ["Clean U≤6 (N=26, q≥38):", null],
+    ["  JOINT p_bias / Bonf:", `${stats.etnoBB19.pJointBias.toFixed(3)} / ${stats.etnoBB19.pJointBiasBonf.toFixed(3)}`],
+    [`Clean U≤6 (N=${stats.etnoClean.n}, q≥38):`, null],
     ["  ϖ p_unif / p_bias:", `${stats.etnoClean.varpi.pVal.toFixed(3)} / ${stats.etnoClean.varpi.pBiasMC.toFixed(3)}`],
     ["  Pole p_iso / p_ctrl:", `${stats.etnoClean.pole.pIsoMC.toFixed(3)} / ${stats.etnoClean.pole.pCtrlMagMC.toFixed(3)}`],
-    ["  JOINT p_bias:", `${stats.etnoClean.pJointBias.toFixed(3)}`],
-    ["Detached q≥45 (N=13):", null],
+    ["  JOINT p_bias / Bonf:", `${stats.etnoClean.pJointBias.toFixed(3)} / ${stats.etnoClean.pJointBiasBonf.toFixed(3)}`],
+    [`Detached q≥45 (N=${stats.etnoQ45.n}):`, null],
     ["  ϖ ⟨ϖ⟩ / p_bias:", `${stats.etnoQ45.varpi.meanDeg.toFixed(0)}° / ${stats.etnoQ45.varpi.pBiasMC.toFixed(2)}`],
     ["  Pole p_ctrl:", `${stats.etnoQ45.pole.pCtrlMagMC.toFixed(3)}`]
   ];
@@ -621,9 +705,10 @@ function main() {
 
   // ---- PANEL 3 (BOTTOM LEFT): OBSERVATIONAL SELECTION FUNCTION S(lambda) vs ETNO DISTRIBUTION ----
   const p3x = 22, p3y = 468, p3w = 648, p3h = 408;
+  const ctrlR2 = rayleighHarmonic(ctrlDeep.map((o) => o.lonNow), 2);
   svg += `<rect x="${p3x}" y="${p3y}" width="${p3w}" height="${p3h}" rx="12" fill="#0f172a" stroke="#1e293b" stroke-width="1.5"/>`;
   svg += `<text x="${p3x + p3w / 2}" y="${p3y + 26}" text-anchor="middle" fill="#f8fafc" font-size="14.5" font-weight="bold">3. Survey Selection Bias S(λ) vs ETNO ϖ &amp; 1-Opp Artifacts</text>`;
-  svg += `<text x="${p3x + p3w / 2}" y="${p3y + 44}" text-anchor="middle" fill="#94a3b8" font-size="11">Control TNOs (N=${ctrlDeep.length}, r≥38 AU) show huge Galactic-Plane quadrupole avoidance (R₂=0.41, p&lt;10⁻¹²)</text>`;
+  svg += `<text x="${p3x + p3w / 2}" y="${p3y + 44}" text-anchor="middle" fill="#94a3b8" font-size="11">Control TNOs (N=${ctrlDeep.length}, r≥38 AU) show 2λ quadrupole R₂=${ctrlR2.R.toFixed(2)}, p${ctrlR2.pVal <= 1e-12 ? "≤10⁻¹²" : "=" + ctrlR2.pVal.toExponential(1)}</text>`;
 
   const g3x = p3x + 52, g3y = p3y + 66, g3w = p3w - 76, g3h = 250;
   const maxS = Math.max(...sectors.map((s) => s.surveyRatio), 2.6);
@@ -666,8 +751,8 @@ function main() {
   // Legend Panel 3
   svg += `<g transform="translate(${p3x + 36}, ${p3y + 372})" font-size="10.5" fill="#cbd5e1">`;
   svg += `<line x1="0" y1="0" x2="18" y2="0" stroke="#38bdf8" stroke-width="2.5"/><text x="24" y="4">Survey Density S(λ)/S̄</text>`;
-  svg += `<rect x="160" y="-6" width="12" height="12" fill="#fbbf24" rx="2"/><text x="178" y="4">BB19 ETNO (N=26)</text>`;
-  svg += `<rect x="300" y="-6" width="12" height="12" fill="#f43f5e" fill-opacity="0.7" rx="2"/><text x="318" y="4">1-Opp Artifacts (N=16)</text>`;
+  svg += `<rect x="160" y="-6" width="12" height="12" fill="#fbbf24" rx="2"/><text x="178" y="4">BB19 ETNO (N=${etnoBB19.length})</text>`;
+  svg += `<rect x="300" y="-6" width="12" height="12" fill="#f43f5e" fill-opacity="0.7" rx="2"/><text x="318" y="4">1-Opp (N=${etno1opp.length})</text>`;
   svg += `<rect x="462" y="-6" width="12" height="12" fill="#ef4444" fill-opacity="0.22"/><text x="480" y="4">Galactic Plane (|b|&lt;15°)</text>`;
   svg += `</g>`;
 
@@ -675,7 +760,7 @@ function main() {
   const p4x = 690, p4y = 468, p4w = 648, p4h = 408;
   svg += `<rect x="${p4x}" y="${p4y}" width="${p4w}" height="${p4h}" rx="12" fill="#0f172a" stroke="#1e293b" stroke-width="1.5"/>`;
   svg += `<text x="${p4x + p4w / 2}" y="${p4y + 26}" text-anchor="middle" fill="#f8fafc" font-size="14.5" font-weight="bold">4. Actionable Nox Sky Track (RA vs Dec) &amp; Unscanned Priority Zones</text>`;
-  svg += `<text x="${p4x + p4w / 2}" y="${p4y + 44}" text-anchor="middle" fill="#94a3b8" font-size="11">BB21 P9 Track (i=16°, Ω=97°) vs Empirical MPC Track (Ω=116°), Galactic Band &amp; planet9-pilot 120.5 deg²</text>`;
+  svg += `<text x="${p4x + p4w / 2}" y="${p4y + 44}" text-anchor="middle" fill="#94a3b8" font-size="11">BB21 P9 Track (i=16°, Ω=97°) vs track with i=16° (assumed), Ω=${empNode.toFixed(0)}° (BB19 mean-pole node), Galactic Band &amp; ${ourCamps.length} pilot campaigns</text>`;
 
   const g4x = p4x + 52, g4y = p4y + 66, g4w = p4w - 76, g4h = 200;
   const mapRA = (ra) => g4x + ((((ra % 360) + 360) % 360) / 360) * g4w;
@@ -713,12 +798,10 @@ function main() {
     }
   }
 
-  // Plot P9 Track (BB21 Ω=97° cyan, Empirical Ω=116° purple dashed)
+  // Plot P9 Track (BB21 Ω=97° cyan, empirical-node track purple dashed)
   for (let lon = 0; lon < 360; lon += 3) {
-    const b1 = Math.asin(Math.sin(16 * DEG) * Math.sin((lon - 97) * DEG)) * RAD;
-    const eq1 = eclToEq(lon, b1);
-    const b2 = Math.asin(Math.sin(16 * DEG) * Math.sin((lon - 116) * DEG)) * RAD;
-    const eq2 = eclToEq(lon, b2);
+    const eq1 = eclToEq(lon, trackLat(16, 97, lon));
+    const eq2 = eclToEq(lon, trackLat(16, empNode, lon));
     svg += `<circle cx="${mapRA(eq1.ra).toFixed(1)}" cy="${mapDec(eq1.dec).toFixed(1)}" r="1.8" fill="#fbbf24"/>`;
     svg += `<circle cx="${mapRA(eq2.ra).toFixed(1)}" cy="${mapDec(eq2.dec).toFixed(1)}" r="1.3" fill="#a855f7" fill-opacity="0.8"/>`;
   }
@@ -744,7 +827,7 @@ function main() {
 
   // Target recommendation table at bottom of Panel 4
   svg += `<rect x="${p4x + 20}" y="${p4y + 292}" width="${p4w - 40}" height="102" rx="8" fill="#131c31" stroke="#38bdf8" stroke-opacity="0.4"/>`;
-  svg += `<text x="${p4x + 32}" y="${p4y + 312}" fill="#38bdf8" font-size="11.5" font-weight="bold">TOP UNSCANNED NOX TARGET ZONES (Rubin X05 / DECam W84, |b|≥20°):</text>`;
+  svg += `<text x="${p4x + 32}" y="${p4y + 312}" fill="#38bdf8" font-size="11.5" font-weight="bold">TOP-SCORED NOX ZONES (score penalises, does not exclude, |b|&lt;20° and high Dec):</text>`;
   for (let i = 0; i < 4; i++) {
     const z = topZones[i];
     const yy = p4y + 331 + i * 16;
@@ -758,4 +841,4 @@ function main() {
   console.log(`Saved SVG  -> ${svgPath}`);
 }
 
-main();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

@@ -6,7 +6,9 @@
 //  4. Automatic unknown-object classifier: CENTAUR / KBO / EXTREME TNO (Dwarf Planet) / PLANET NINE
 //
 // Tests run 100% offline on real Pan-STARRS1 + Gaia DR4 files:
-//  - Test 1: 100% BLIND discovery of real 90377 Sedna (NO JPL Horizons input!) -> recovers D ~ 86 AU & position
+//  - Test 1: Blind recovery of real 90377 Sedna. The SCANNER gets no ephemeris (symmetric velocity box, image center
+//            irrelevant). JPL Horizons IS used upstream by fetch_option_b.mjs to pick which PS1 warps covered Sedna
+//            and to choose ONE fixed cutout center (mid-epoch position + seeded random offset) shared by all epochs.
 //  - Test 2: Real Milky Way Anticenter field (RA=90, Dec=+23.44): Cosmic-ray + Gaia DR4 masking + blind clean scan
 //  - Test 3: Blind multi-class recovery of 3 unknown synthetic objects (45 AU KBO, 130 AU Dwarf Planet, 480 AU P9)
 //            injected into the REAL Milky Way Pan-STARRS1 pixels!
@@ -27,64 +29,9 @@ const AU_PER_YR_SQ_GM = 4 * Math.PI * Math.PI;
 const DAYS_PER_YR = 365.25;
 
 // ======================== FITS & WCS UTILITIES ========================
-function readFITS(filePath) {
-  const buf = fs.readFileSync(filePath);
-  const header = {};
-  let offset = 0;
-  let foundEnd = false;
-  while (offset < buf.length && !foundEnd) {
-    for (let i = 0; i < 36; i++) {
-      const card = buf.toString("ascii", offset + i * 80, offset + (i + 1) * 80);
-      const key = card.slice(0, 8).trim();
-      if (key === "END") { foundEnd = true; break; }
-      if (card[8] === "=" && card[9] === " ") {
-        let valStr = card.slice(10).split("/")[0].trim();
-        if (valStr.startsWith("'")) header[key] = valStr.replace(/^'|'$/g, "").trim();
-        else if (valStr === "T" || valStr === "F") header[key] = valStr === "T";
-        else { const n = Number(valStr); header[key] = Number.isNaN(n) ? valStr : n; }
-      }
-    }
-    offset += 2880;
-  }
-  const nx = header.NAXIS1, ny = header.NAXIS2 || 1;
-  const data = new Float32Array(nx * ny);
-  if (header.BITPIX === -32) {
-    for (let i = 0; i < nx * ny; i++) data[i] = buf.readFloatBE(offset + i * 4);
-  }
-  return { header, nx, ny, data };
-}
-
-function wcsSkyToPixel(header, raDeg, decDeg) {
-  const ra0 = header.CRVAL1 * DEG, dec0 = header.CRVAL2 * DEG;
-  const ra = raDeg * DEG, dec = decDeg * DEG;
-  const dRa = ra - ra0;
-  const denom = Math.sin(dec0) * Math.sin(dec) + Math.cos(dec0) * Math.cos(dec) * Math.cos(dRa);
-  const xi = ((Math.cos(dec) * Math.sin(dRa)) / denom) / DEG;
-  const eta = ((Math.cos(dec0) * Math.sin(dec) - Math.sin(dec0) * Math.cos(dec) * Math.cos(dRa)) / denom) / DEG;
-  const cdelt1 = header.CDELT1 || 6.9444446e-5;
-  const cdelt2 = header.CDELT2 || 6.9444446e-5;
-  const pc11 = header.PC001001 ?? (cdelt1 < 0 ? 1 : -1);
-  const pc22 = header.PC002002 ?? 1;
-  return {
-    x: (header.CRPIX1 - 1) + xi / (pc11 * cdelt1),
-    y: (header.CRPIX2 - 1) + eta / (pc22 * cdelt2),
-  };
-}
-
-function wcsPixelToSky(header, x, y) {
-  const cdelt1 = header.CDELT1 || 6.9444446e-5;
-  const cdelt2 = header.CDELT2 || 6.9444446e-5;
-  const pc11 = header.PC001001 ?? (cdelt1 < 0 ? 1 : -1);
-  const pc22 = header.PC002002 ?? 1;
-  const xi = (x - (header.CRPIX1 - 1)) * pc11 * cdelt1 * DEG;
-  const eta = (y - (header.CRPIX2 - 1)) * pc22 * cdelt2 * DEG;
-  const ra0 = header.CRVAL1 * DEG, dec0 = header.CRVAL2 * DEG;
-  const denom = Math.cos(dec0) - eta * Math.sin(dec0);
-  let ra = ra0 + Math.atan2(xi, denom);
-  const dec = Math.atan2(Math.sin(dec0) + eta * Math.cos(dec0), Math.hypot(xi, denom));
-  ra = ((ra / DEG) % 360 + 360) % 360;
-  return { ra, dec: dec / DEG };
-}
+// Shared with wild_scan_run.mjs: BITPIX 8/16/32/-32/-64 + BZERO/BSCALE/BLANK + PS1 asinh (BSOFTEN/BOFFSET) decoding,
+// full CDi_j / PCi_j WCS (throws if no scale keyword), and ICRS/J2000 Earth ephemeris.
+import { readFITS, wcsSkyToPixel, wcsPixelToSky, earthHeliocentricEQ } from "./wild_scan_run.mjs";
 
 function robustStats(arr) {
   const vals = [];
@@ -104,18 +51,6 @@ function sampleBilinear(img, nx, ny, x, y) {
   const c = img[(y0 + 1) * nx + x0], d = img[(y0 + 1) * nx + x0 + 1];
   if (!Number.isFinite(a) || !Number.isFinite(b) || !Number.isFinite(c) || !Number.isFinite(d)) return NaN;
   return (1 - fy) * ((1 - fx) * a + fx * b) + fy * ((1 - fx) * c + fx * d);
-}
-
-// ======================== ANALYTICAL 3D EARTH EPHEMERIS ========================
-function earthHeliocentricEQ(mjd) {
-  const jd = mjd + 2400000.5;
-  const d = jd - 2451545.0;
-  const g = (357.5291092 + 0.98560028 * d) * DEG;
-  const q = (280.459 + 0.98564736 * d) * DEG;
-  const Lsun = q + (1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * DEG;
-  const R = 1.00014 - 0.01671 * Math.cos(g) - 0.00014 * Math.cos(2 * g);
-  const eps = (23.43929 - 3.56e-7 * d) * DEG;
-  return [-R * Math.cos(Lsun), -R * Math.cos(eps) * Math.sin(Lsun), -R * Math.sin(eps) * Math.sin(Lsun)];
 }
 
 function skyBasis(raDeg, decDeg) {
@@ -427,39 +362,15 @@ function evalOrbit(frames, mfMaps, refIdx, centerSky, mjd0, D, vE, vN, marginPx 
   return { ...best, shifts };
 }
 
-// Compute the EXACT velocity window (vE_center +- vE_half, vN_center +- vN_half) that keeps an object inside the cutout
-// between refFrame and targetFrame at distance D! (Zero target knowledge — uses ONLY FITS headers & cutout size!)
-function visibleVelocityBounds(refFrame, farFrame, D, centerSky, marginPx = 8) {
-  const dtYr = (farFrame.header["MJD-OBS"] - refFrame.header["MJD-OBS"]) / DAYS_PER_YR;
-  if (Math.abs(dtYr) < 1e-4) {
-    const vMax = 1.35 * ((2 * Math.PI) / Math.sqrt(D));
-    return { vECen: 0, vNCen: 0, vEHalf: vMax, vNHalf: vMax, dvStep: vMax / 4 };
-  }
-  // Where does a stationary (v=0) heliocentric object at D land on farFrame?
-  const skyZero = predictSkyPosition(centerSky.ra, centerSky.dec, refFrame.header["MJD-OBS"], D, 0, 0, farFrame.header["MJD-OBS"]);
-  const pxZero = wcsSkyToPixel(farFrame.header, skyZero.ra, skyZero.dec);
-  // Shift needed in arcsec to bring pxZero to the center of farFrame:
-  // Remember +x is West (-East), +y is North!
-  const dxPxToCenter = (farFrame.nx / 2) - pxZero.x; // pixels
-  const dyPxToCenter = (farFrame.ny / 2) - pxZero.y;
-  const dEastArcsec = -dxPxToCenter * 0.25;
-  const dNorthArcsec = dyPxToCenter * 0.25;
-  const halfBoxArcsec = (farFrame.nx * 0.25) * 0.9; // max shift to overlap anywhere in 30" cutout
-
-  // Convert arcsec over dtYr at distance D -> AU/yr:  v_AU_yr = (theta_arcsec / RAD_TO_ARCSEC) * D / dtYr
-  const scale = (D / RAD_TO_ARCSEC) / dtYr;
-  const vECen = dEastArcsec * scale;
-  const vNCen = dNorthArcsec * scale;
+// Symmetric, physically-motivated velocity box at distance D: |vE|, |vN| <= vMaxBound (1.45x circular speed, both
+// directions). It does NOT depend on where the cutout is centered (the previous box was centered on the velocity that
+// brought a stationary point to farFrame's center, i.e. on the ephemeris used to center the cutouts).
+function visibleVelocityBounds(refFrame, farFrame, D) {
+  const dtYr = Math.abs(farFrame.header["MJD-OBS"] - refFrame.header["MJD-OBS"]) / DAYS_PER_YR;
   const vMaxBound = 1.45 * ((2 * Math.PI) / Math.sqrt(D));
-  const vBoxHalf = Math.abs(halfBoxArcsec * scale);
-
-  // Exact intersection of Keplerian-bound velocity box [-vMaxBound, +vMaxBound] and cutout-overlap box!
-  const vEMin = Math.max(-vMaxBound, vECen - vBoxHalf);
-  const vEMax = Math.min(vMaxBound, vECen + vBoxHalf);
-  const vNMin = Math.max(-vMaxBound, vNCen - vBoxHalf);
-  const vNMax = Math.min(vMaxBound, vNCen + vBoxHalf);
-  const dvPsf = Math.abs(0.75 * scale); // 0.75 arcsec = 3 px (< 1 PSF FWHM!)
-  return { vEMin, vEMax, vNMin, vNMax, dvStep: dvPsf, vMaxBound, empty: vEMin > vEMax || vNMin > vNMax };
+  // 0.75 arcsec (3 px, < 1 PSF FWHM) positional step over the full arc, converted to AU/yr at D.
+  const dvStep = dtYr < 1e-4 ? vMaxBound / 4 : (0.75 * D) / RAD_TO_ARCSEC / dtYr;
+  return { vEMin: -vMaxBound, vEMax: vMaxBound, vNMin: -vMaxBound, vNMax: vMaxBound, dvStep, vMaxBound, empty: false };
 }
 
 // ======================== COMPONENT C: 2-STAGE COARSE-TO-FINE BLIND 3D SCANNER ========================
@@ -490,9 +401,9 @@ function blindOrbitScan(frames, opts = {}) {
   let totalOrbitsTested = 0;
 
   for (const D of dGridAU) {
-    const b = visibleVelocityBounds(ref, farFrame, D, centerSky, marginPx);
+    const b = visibleVelocityBounds(ref, farFrame, D);
     if (b.empty) {
-      distProfile.push({ distAU: D, bestSnr: 0, x: -1, y: -1, vE: 0, vN: 0 });
+      distProfile.push({ distAU: D, bestSnr: 0, x: -1, y: -1, vE: 0, vN: 0, coarseStepErrArcsec: null });
       continue;
     }
     let bestForD = { snr: -Infinity, looSnr: -Infinity, vE: 0, vN: 0, x: -1, y: -1, shifts: null };
@@ -500,10 +411,13 @@ function blindOrbitScan(frames, opts = {}) {
     // Stage 1: Coarse scan over the exact intersection of visible & Kepler-bound velocity box at this D
     const spanE = Math.max(1e-6, b.vEMax - b.vEMin);
     const spanN = Math.max(1e-6, b.vNMax - b.vNMin);
+    // ponytail: legacy 18-step cap kept for runtime; the resulting coarse positional error is recorded per D
+    // (coarseStepErrArcsec) instead of being hidden. Stage 2 zoom only helps if the coarse stage lands near the peak.
     const nE = Math.max(2, Math.min(18, Math.ceil(spanE / Math.max(1e-6, b.dvStep))));
     const nN = Math.max(2, Math.min(18, Math.ceil(spanN / Math.max(1e-6, b.dvStep))));
     const dvE = spanE / nE;
     const dvN = spanN / nN;
+    const coarseStepErrArcsec = Number(((Math.hypot(dvE, dvN) / 2) * (maxDt / DAYS_PER_YR) / D * RAD_TO_ARCSEC).toFixed(2));
 
     for (let ie = 0; ie <= nE; ie++) {
       const vE = b.vEMin + ie * dvE;
@@ -539,7 +453,7 @@ function blindOrbitScan(frames, opts = {}) {
       }
     }
 
-    distProfile.push({ distAU: D, bestSnr: Number((bestForD.snr > -1e8 ? bestForD.snr : 0).toFixed(2)), x: bestForD.x, y: bestForD.y, vE: Number(bestForD.vE.toFixed(3)), vN: Number(bestForD.vN.toFixed(3)) });
+    distProfile.push({ distAU: D, bestSnr: Number((bestForD.snr > -1e8 ? bestForD.snr : 0).toFixed(2)), x: bestForD.x, y: bestForD.y, vE: Number(bestForD.vE.toFixed(3)), vN: Number(bestForD.vN.toFixed(3)), coarseStepErrArcsec });
 
     if (bestForD.snr >= snrThreshold && bestForD.shifts) {
       const vet = vetCandidate(mfMaps, bestForD.shifts, bestForD.x, bestForD.y, nx, ny);
@@ -602,9 +516,12 @@ function main() {
   const gaiaStars = JSON.parse(fs.readFileSync(GAIA_PATH, "utf8")).stars;
 
   // =========================================================================
-  // TEST 1: 100% BLIND DISCOVERY OF REAL 90377 SEDNA (NO JPL HORIZONS INPUT!)
+  // TEST 1: BLIND RECOVERY OF REAL 90377 SEDNA — scanner gets no ephemeris; Horizons only chose warps + ONE fixed cutout center
   // =========================================================================
-  console.log("=== TEST 1: 100% BLIND MULTI-RANGE SCAN ON REAL PAN-STARRS1 SEDNA FRAMES (NO EPHEMERIS INPUT!) ===");
+  console.log("=== TEST 1: BLIND MULTI-RANGE SCAN ON REAL PS1 SEDNA FRAMES ===");
+  console.log("  Used: JPL Horizons (in fetch_option_b) to select warps that covered Sedna and to set ONE fixed sky center for all epochs");
+  console.log("        (mid-epoch position + seeded random offset). NOT used: any ephemeris/position/velocity inside the scanner;");
+  console.log("        the velocity box is symmetric (+-1.45 v_circ(D)) and independent of the cutout center.");
   const sednaFrames = [];
   for (const rec of manifest.sedna) {
     const wf = readFITS(path.join(DATA_B, rec.warpFile));
@@ -612,12 +529,12 @@ function main() {
     const df = buildDifferenceFrame(wf, sf, { cleanCosmicRays: true });
     if (df.validFrac >= 0.5) sednaFrames.push(df);
   }
-  console.log(`  Loaded ${sednaFrames.length} raw real PS1 FITS frames (spanning 2010-2012, NO ephemerides passed to scanner).`);
+  console.log(`  Loaded ${sednaFrames.length} raw real PS1 FITS frames (MJD ${Math.min(...sednaFrames.map((f) => f.header["MJD-OBS"])).toFixed(2)}-${Math.max(...sednaFrames.map((f) => f.header["MJD-OBS"])).toFixed(2)}, one fixed sky center, no ephemeris passed to scanner).`);
 
   const sednaScan = blindOrbitScan(sednaFrames, {
     dGridAU: [35, 50, 65, 76, 82, 86, 90, 96, 105, 125, 160, 240, 450, 750],
     snrThreshold: 8.0,
-    refFrameIdx: 4, // 2011-Oct-18
+    refFrameIdx: Math.floor(sednaFrames.length / 2), // middle epoch (frame count now depends on the fixed-center window)
   });
 
   console.log(`  Tested ${sednaScan.totalOrbitsTested} blind 3D trial orbits across D = 35..750 AU.`);
@@ -649,10 +566,11 @@ function main() {
   const maxStackPeak = (frames) => {
     let best = -Infinity;
     const maps = frames.map((f) => matchedFilterZ(f.zImg, f.nx, f.ny, 1.9));
-    for (let y = 8; y < 112; y++) {
-      for (let x = 8; x < 112; x++) {
+    const { nx, ny } = frames[0];
+    for (let y = 8; y < ny - 8; y++) {
+      for (let x = 8; x < nx - 8; x++) {
         let s = 0, c = 0;
-        for (const m of maps) { if (Number.isFinite(m[y * 120 + x])) { s += m[y * 120 + x]; c++; } }
+        for (const m of maps) { if (Number.isFinite(m[y * nx + x])) { s += m[y * nx + x]; c++; } }
         if (c >= 3) { const z = s / Math.sqrt(c); if (z > best) best = z; }
       }
     }
@@ -796,7 +714,7 @@ function generateStep1SVG(rep) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
   <rect width="${W}" height="${H}" fill="#0f172a"/>
   <text x="550" y="34" text-anchor="middle" fill="#f8fafc" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700">Step 1: Blind Multi-Range Shift-and-Stack + Gaia DR4 &amp; Cosmic-Ray Cleaning</text>
-  <text x="550" y="55" text-anchor="middle" fill="#94a3b8" font-family="Segoe UI, Arial, sans-serif" font-size="12.5">100% blind 3D parallax + velocity scan (NO ephemeris input) on real Pan-STARRS1 + Gaia DR4 data</text>
+  <text x="550" y="55" text-anchor="middle" fill="#94a3b8" font-family="Segoe UI, Arial, sans-serif" font-size="12.5">100% blind 3D parallax + velocity scan (scanner gets no ephemeris; Horizons only selected Sedna warps + one fixed cutout center) on real PS1 + Gaia DR4 data</text>
 
   <rect x="${p1.x - 20}" y="${p1.y - 18}" width="${p1.w + 35}" height="${p1.h + 38}" rx="8" fill="#1e293b" stroke="#334155"/>
   <text x="${p1.x}" y="${p1.y + 4}" fill="#f1f5f9" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600">1. Blind Distance Recovery of Real 90377 Sedna (True = 86.2 AU)</text>

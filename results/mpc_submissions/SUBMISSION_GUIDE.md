@@ -1,5 +1,12 @@
 # MPC & Rubin SARC Submission Packages (`planet9-pilot`)
 
+> [!WARNING]
+> **DO NOT SUBMIT — invalidated by the `bugfix/01` audit (2026-12-08).** These packages were produced by code with known cardinal bugs:
+> a failed SkyBoT query was reported as "uncataloged", the Earth ephemeris was in the equinox-of-date frame instead of ICRS (~0.37° rotation, ~0.35″ orbit-fit RMS bias),
+> no false-alarm rate was measured, several W84 precovery measurements have SNR < 4 and intra-night scatter ~2–3× the quoted errors, and the W84 positions were
+> measured at Rubin-predicted locations (not independent). No committed script reproduces these files. Re-run the fixed pipeline, re-verify against SkyBoT/MPChecker,
+> and regenerate before any submission.
+
 > **Generated:** `2026-12-07` | **Objects:** `4` uncataloged TNOs (`XMM-KBO-5` ★ Detached Outer TNO `a=96.7 AU, q=40.0 AU`, `XMM-KBO-2`, `XMM-KBO-1`, `XMM-KBO-4`)
 > **All timestamps:** strict **UTC** (`DECam MJD-OBS + EXPTIME/2`; `Rubin midpointMjdTai - 37.0s = UTC`).
 > **Zero catalog matches** verified across 2024, 2025 & 2026 in IMCCE SkyBoT, Harvard MPC `MPChecker` (`V < 26.0`), MPC `Distant.txt`, MPC `itf.txt.gz`, Fink (`ssObjectId=0`), and `sso.fullnode.pro`.
