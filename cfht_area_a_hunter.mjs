@@ -919,7 +919,7 @@ async function main() {
     const scanArgs = [path.join(__dirname, "wild_scan_run.mjs"), `--dir=${tDir}`, `--out=${tDir}`, `--outfile=wild_scan_results.json`];
     if (SELF_TEST) scanArgs.push("--self-test");
     if (CLI.flags.has("null-test")) scanArgs.push("--null-test");
-    for (const k of ["inject-p9-mag", "inject-kbo-mag", "max-trials-c"]) if (CLI[k] !== undefined) scanArgs.push(`--${k}=${CLI[k]}`);
+    for (const k of ["inject-p9-mag", "inject-kbo-mag", "max-trials-b", "max-trials-c", "gate-night2", "gate-night3", "coarse-thresh-c", "min-loo-c", "min-pos-frac", "null-seed"]) if (CLI[k] !== undefined) scanArgs.push(`--${k}=${CLI[k]}`);
     const tSpawn = Date.now();
     const run = spawnSync(process.execPath, scanArgs, { encoding: "utf8", maxBuffer: 20 * 1024 * 1024 });
     if (run.stdout) process.stdout.write(run.stdout);
@@ -931,6 +931,9 @@ async function main() {
 
     const res = readScanResult(tDir, "wild_scan_results.json", SELF_TEST, tSpawn);
     const orb = res?.orbitsTested || { scanB: 0, scanC: 0, total: 0 };
+    for (const [k, cv] of Object.entries(res?.coverage || {})) {
+      if (cv && !cv.complete && !String(cv.reason).startsWith("skipped")) console.log(`   *** ${t.tileId} ${k} COVERAGE INCOMPLETE: ${cv.reason} ***`);
+    }
     // `synthetic` flag from wild_scan_run is preserved by the spread
     const dets = markSkybotUnverified([
       ...(res?.detections?.scanB_kbo || []),

@@ -1,3 +1,5 @@
+> **NIE WYSYŁAĆ — wyniki sprzed bugfix/01 nieważne, status nieskatalogowany niezweryfikowany.**
+
 # MPC & Rubin SARC Submission Packages (`planet9-pilot`)
 
 > [!WARNING]

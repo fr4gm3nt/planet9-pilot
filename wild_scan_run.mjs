@@ -35,7 +35,17 @@ const NULL_SEED = CLI["null-seed"] !== undefined ? Number(CLI["null-seed"]) : 12
 // Scan C compute budget (number of 3D trial orbits). Over budget -> nearest distances are dropped and coverage.complete=false.
 // Coarse local maxima per trial orbit passed to full-resolution vetting.
 const COARSE_MAX_PEAKS = CLI["coarse-max-peaks"] !== undefined ? Number(CLI["coarse-max-peaks"]) : 30;
-const MAX_TRIALS_C = CLI["max-trials-c"] !== undefined ? Number(CLI["max-trials-c"]) : 5000;
+// Default 25000: typical CFHT arc (4 d, 3 nights) needs ~4.6k (C) / ~19k (B); trials scale ~ arc^2, so longer arcs may still exceed it.
+const MAX_TRIALS_C = CLI["max-trials-c"] !== undefined ? Number(CLI["max-trials-c"]) : 25000;
+// Scan C per-night mean matched-filter gates (sigma) for nights 2 and 3 of a multi-frame night; defaults = production values.
+const GATE_NIGHT2_C = CLI["gate-night2"] !== undefined ? Number(CLI["gate-night2"]) : 2.5;
+const GATE_NIGHT3_C = CLI["gate-night3"] !== undefined ? Number(CLI["gate-night3"]) : 2.0;
+// Scan C coarse-peak / leave-one-out thresholds (sigma); defaults = production values.
+const COARSE_THRESH_C = CLI["coarse-thresh-c"] !== undefined ? Number(CLI["coarse-thresh-c"]) : 6.4;
+const MIN_LOO_C = CLI["min-loo-c"] !== undefined ? Number(CLI["min-loo-c"]) : 6.8;
+// Min fraction of frames with matched-filter value > 2 sigma on the track (vetFullRes gate, both scans); default = production.
+const MIN_POS_FRAC = CLI["min-pos-frac"] !== undefined ? Number(CLI["min-pos-frac"]) : 0.7;
+const MAX_TRIALS_B = CLI["max-trials-b"] !== undefined ? Number(CLI["max-trials-b"]) : 25000;
 
 const DEG = Math.PI / 180;
 const RAD_TO_ARCSEC = 206264.80624709636;
@@ -538,7 +548,7 @@ function vetFullRes(frames, shifts, x0, y0, minLoo = 5.5, requireThreeNights = f
     if (nightStats.length < 2) {
       return { pass: false, reason: "inconsistent_multi_night_flux", snr, looSnr, nightMeans };
     }
-    const minSecondNight = nightStats[1].count === 1 ? 3.5 : (requireThreeNights ? 2.5 : 2.8);
+    const minSecondNight = nightStats[1].count === 1 ? 3.5 : (requireThreeNights ? GATE_NIGHT2_C : 2.8);
     if (nightStats[1].mean < minSecondNight || nightStats[1].mean < 0.45 * nightStats[0].mean) {
       return { pass: false, reason: "inconsistent_multi_night_flux", snr, looSnr, nightMeans };
     }
@@ -546,7 +556,7 @@ function vetFullRes(frames, shifts, x0, y0, minLoo = 5.5, requireThreeNights = f
       if (nightStats.length < 3) {
         return { pass: false, reason: "needs_three_distinct_nights", snr, looSnr, nightMeans };
       }
-      const minThirdNight = nightStats[2].count === 1 ? 2.8 : 2.0;
+      const minThirdNight = nightStats[2].count === 1 ? 2.8 : GATE_NIGHT3_C;
       if (nightStats[2].mean < minThirdNight || nightStats[2].mean < 0.30 * nightStats[0].mean) {
         return { pass: false, reason: "weak_or_vanished_on_third_night", snr, looSnr, nightMeans };
       }
@@ -555,7 +565,7 @@ function vetFullRes(frames, shifts, x0, y0, minLoo = 5.5, requireThreeNights = f
     }
   }
   // For 3-frame bursts, require ALL 3 frames > 2.8 sigma so 2-frame coincidences & weak ghosts cannot pass!
-  if (looSnr < minLoo || posFrac < 0.7 || (frames.length === 3 && minVal < 2.8)) {
+  if (looSnr < minLoo || posFrac < MIN_POS_FRAC || (frames.length === 3 && minVal < 2.8)) {
     return { pass: false, reason: "inconsistent_epochs", snr, looSnr, posFrac };
   }
 
@@ -1227,13 +1237,12 @@ function main() {
   const optsC = {
     scan: "SCAN_C_EXTREME_TNO_P9",
     classGuess: (D) => (D < 250 ? "EXTREME TNO / DWARF PLANET (130-250 AU)" : "PLANET NINE CANDIDATE (>=250 AU)"),
-    coarseThresh: 6.4, minLoo: 6.8, requireThreeNights: true, dRange: [130, 750],
+    coarseThresh: COARSE_THRESH_C, minLoo: MIN_LOO_C, requireThreeNights: true, dRange: [130, 750],
   };
+  // Scan B uses the same 2px-complete 1/D grid + stadium velocity sets as Scan C (planScanC), over 30-120 AU.
   const planB = (subset) => {
-    const mjds = subset.map((f) => f.mjd);
-    const dtYrB = (Math.max(...mjds) - Math.min(...mjds)) / DAYS_PER_YR;
-    // ponytail: Scan B keeps the legacy fixed distance grid and the nHalf<=14 cap (2-day arcs); only Scan C is 2px-complete.
-    return [30, 38, 48, 62, 80, 105].map((D) => ({ D, nHalf: Math.min(14, calcNHalf(D, dtYrB, 2.0)) }));
+    const c = wcsPixelToSky(subset[0].header, subset[0].nx / 2, subset[0].ny / 2);
+    return planScanC(subset.map((f) => f.mjd), c.ra, c.dec, MAX_TRIALS_B, 30, 120);
   };
 
   // =========================================================================
@@ -1243,9 +1252,16 @@ function main() {
   console.log(`\n3) SCAN B — Kuiper Belt Objects (30-120 AU) on ${bestPairNights.length} frames (${pairNightCount} distinct nights)...`);
   let scanBRaw = [];
   let countB = 0;
+  let coverageB = { dMin: null, dMax: null, vMax: null, complete: false, reason: "skipped: needs >= 4 frames on >= 2 nights within 2.5 days" };
   const scanBRan = bestPairNights.length >= 4 && pairNightCount >= 2;
   if (scanBRan) {
-    ({ raw: scanBRaw, count: countB } = runGridScan(bestPairNights, planB(bestPairNights), optsB));
+    const pb = planB(bestPairNights);
+    coverageB = pb.coverage;
+    if (pb.plan.length === 0) console.log(`   Scan B ABORTED: ${coverageB.reason}`);
+    else {
+      console.log(`   Scan B grid: ${pb.plan.length}/${coverageB.gridPointsNeeded} distances, D=${coverageB.dMin}-${coverageB.dMax} AU, ${coverageB.trials} trials (budget ${MAX_TRIALS_B})${coverageB.complete ? "" : ` — *** INCOMPLETE: ${coverageB.reason} ***`}`);
+      ({ raw: scanBRaw, count: countB } = runGridScan(bestPairNights, pb.plan, optsB));
+    }
   } else {
     console.log("   Skipped Scan B: requires >= 2 distinct nights within 2.5 days.");
   }
@@ -1317,7 +1333,7 @@ function main() {
     let nB = 0, nC = 0;
     if (scanBRan) {
       const sh = shuffleEpochs(bestPairNights, NULL_SEED);
-      nB = dedupeCandidates(runGridScan(sh, planB(sh), optsB).raw, 16).length;
+      nB = dedupeCandidates(runGridScan(sh, planB(sh).plan, optsB).raw, 16).length;
     }
     if (countC > 0) {
       const sh = shuffleEpochs(frames, NULL_SEED + 1);
@@ -1370,7 +1386,7 @@ function main() {
     injections: injections.map(({ label, scan, mode, mag, ra0, dec0, mjd0, D, vE, vN }) => ({ label, scan, mode, mag, ra0, dec0, mjd0, D, vE, vN })),
     selfTestRecovery,
     orbitsTested: { scanA: countA, scanB: countB, scanC: countC, total: countA + countB + countC },
-    coverage: { scanC: coverageC },
+    coverage: { scanB: coverageB, scanC: coverageC },
     nullTest,
     skybotTotalInCone: (manifest.skybot || []).reduce((a, n) => a + (n.count || 0), 0),
     skybotInFrameChecks: skybotChecks,

@@ -200,8 +200,8 @@ All outputs (JSON summaries and SVG visual reports) are written to `./results/` 
 ---
 
 ## Roadmap (Next Steps)
-- **Step 4:** Export MPC ADES / 80-column dossiers & verify **MPC Isolated Tracklet File (ITF)** linkage status for the 3 uncataloged Rubin XMM-LSS KBOs (`XMM-KBO-1`, `XMM-KBO-2`, `XMM-KBO-4`).
-- **Step 5:** Expand the Vera C. Rubin 8.4m HelioLinC-3D sweep across `EDFS-a`, `ELAIS-S1`, and outer `XMM-LSS` (`+30–40 deg²`) targeting extreme `130–1000 AU` Planet Nine / Sednoid orbits.
+- **Step 4 (WSTRZYMANY):** Export MPC ADES / 80-column dossiers & verify **MPC Isolated Tracklet File (ITF)** linkage status for the 3 uncataloged Rubin XMM-LSS KBOs (`XMM-KBO-1`, `XMM-KBO-2`, `XMM-KBO-4`). Nie wysyłać: wyniki sprzed `bugfix/01` są nieważne, a status „nieskatalogowany” jest niezweryfikowany (możliwe błędy zapytań SkyBoT).
+- **Step 5 (ODŁOŻONY):** Expand the Vera C. Rubin 8.4m HelioLinC-3D sweep across `EDFS-a`, `ELAIS-S1`, and outer `XMM-LSS` (`+30–40 deg²`) targeting extreme `130–1000 AU` Planet Nine / Sednoid orbits. Rubin odłożony na bok; fokus pilota na archiwum CFHT MegaCam.
 
 ## License
 MIT
