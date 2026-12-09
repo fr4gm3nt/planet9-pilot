@@ -3,7 +3,7 @@
 // masked with real Gaia DR4 stars (adaptive bright-star halos + 45-deg diffraction-spike masks):
 //   Scan A (optional, --include-asteroids): Fast movers — Main Belt Asteroids / Trojans / NEAs
 //   Scan B (2-day pair, >=2 nights): Kuiper Belt Objects (30-120 AU)
-//   Scan C (multi-night, >=2-3 nights): Extreme TNOs / Dwarf Planets / Planet Nine (130-750 AU)
+//   Scan C (multi-night, >=2-3 nights): Extreme TNOs / Dwarf Planets / Planet Nine (130-900 AU)
 // Pass --self-test to inject synthetic 48 AU KBO + 480 AU Planet Nine on real open-sky pixels.
 
 import fs from "node:fs";
@@ -989,7 +989,7 @@ export function scanCVelocities(grid, i, L, dtYr) {
 }
 
 // Scan C plan within a trial budget: keep distances from dMax inward (far = cheap) until the budget is hit.
-export function planScanC(mjds, raDeg, decDeg, budget, dMin = 130, dMax = 750) {
+export function planScanC(mjds, raDeg, decDeg, budget, dMin = 130, dMax = 900) {
   const grid = distanceGridForArc(mjds, raDeg, decDeg, dMin, dMax);
   const dtYr = (Math.max(...mjds) - Math.min(...mjds)) / DAYS_PER_YR;
   const { L } = earthArcFit(mjds, raDeg, decDeg);
@@ -1338,7 +1338,7 @@ function main() {
   const optsC = {
     scan: "SCAN_C_EXTREME_TNO_P9",
     classGuess: (D) => (D < 250 ? "EXTREME TNO / DWARF PLANET (130-250 AU)" : "PLANET NINE CANDIDATE (>=250 AU)"),
-    coarseThresh: COARSE_THRESH_C, minLoo: MIN_LOO_C, requireThreeNights: true, dRange: [130, 750],
+    coarseThresh: COARSE_THRESH_C, minLoo: MIN_LOO_C, requireThreeNights: true, dRange: [130, 900],
   };
   // Scan B uses the same 2px-complete 1/D grid + stadium velocity sets as Scan C (planScanC), over 30-120 AU.
   const planB = (subset) => {
@@ -1376,10 +1376,10 @@ function main() {
   });
 
   // =========================================================================
-  // SCAN C: EXTREME TNOs, DWARF PLANETS & PLANET NINE (130-750 AU) — REQUIRES >= 3 DISTINCT NIGHTS (v3)!
+  // SCAN C: EXTREME TNOs, DWARF PLANETS & PLANET NINE (130-900 AU) — REQUIRES >= 3 DISTINCT NIGHTS (v3)!
   // =========================================================================
   const allNightCount = new Set(frames.map((f) => Math.floor(f.mjd - 0.72))).size;
-  console.log(`\n4) SCAN C — Extreme TNOs / Dwarf Planets / Planet Nine (130-750 AU) across ${allNightCount} nights (${frames.length} frames)...`);
+  console.log(`\n4) SCAN C — Extreme TNOs / Dwarf Planets / Planet Nine (130-900 AU) across ${allNightCount} nights (${frames.length} frames)...`);
   let scanCRaw = [];
   let countC = 0;
   let coverageC = { dMin: null, dMax: null, vMax: null, complete: false, reason: "skipped: needs >= 5 frames on >= 3 nights" };

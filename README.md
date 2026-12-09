@@ -69,7 +69,7 @@ Tested on **385 well-measured real `gaiadr4.gaia_source` stars** in a `0.1° × 
 ---
 
 ### 3. Blind Multi-Range 3D Orbit Scanner + Gaia DR4 & Cosmic-Ray Cleaning (`blind_scanner_v1.mjs`)
-A true blind scanner searching a 3D heliocentric parallax + velocity grid (`30–750 AU`) with **drop-max (leave-one-out)** cosmic-ray-proof scoring, Gaia DR4 proper-motion star masking, 4-pixel CCD chip-gap dilation, and a 4-gate artifact vetter:
+A true blind scanner searching a 3D heliocentric parallax + velocity grid (`30–900 AU`) with **drop-max (leave-one-out)** cosmic-ray-proof scoring, Gaia DR4 proper-motion star masking, 4-pixel CCD chip-gap dilation, and a 4-gate artifact vetter:
 - **100% Blind Discovery of Real 90377 Sedna (NO JPL Horizons input):**
   - Tested `2,623` blind 3D orbits in ~2 seconds.
   - Recovered distance: **`86 AU`** (true: `86.2 AU`), position error **`0.21″`**, **`30.93σ`** (`LOO = 27.59σ`), **`0` false alarms**.

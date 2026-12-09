@@ -9,7 +9,7 @@
 //  4. Measuring empirical Gaia DR4 astrometry, photometric zeropoint ZP, and seeing FWHM; rejecting cloudy/bad-seeing frames
 //  5. Flux-scaling all passing warps to ZP=30.0 and building a per-night median static stack (100% matched CFHT PSF/filter,
 //     works seamlessly even at |b| = 2 deg in the Galactic Plane with zero moving-object self-subtraction!)
-//  6. Running wild_scan_run.mjs (3D parallax Shift-and-Stack: Scan B 30-120 AU & Scan C 130-750 AU) + SkyBoT (MPC 568)
+//  6. Running wild_scan_run.mjs (3D parallax Shift-and-Stack: Scan B 30-120 AU & Scan C 130-900 AU) + SkyBoT (MPC 568)
 //
 // Usage:
 //   node cfht_area_a_hunter.mjs --ra=78.061 --dec=18.975 --band=r --date-min=2023-09-01 --date-max=2023-10-01 --prefix=cfht_areaA_ra78p06 [--grid=3] [--max-frames=12] [--self-test]
