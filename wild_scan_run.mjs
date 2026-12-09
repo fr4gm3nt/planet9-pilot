@@ -17,6 +17,7 @@ function parseArgs() {
     if (a === "--include-asteroids") args.flags.add("includeAsteroids");
     else if (a === "--self-test") args.flags.add("selfTest");
     else if (a === "--null-test") args.flags.add("nullTest");
+    else if (a === "--no-static-veto") args.flags.add("noStaticVeto");
     else {
       const m = a.match(/^--([^=]+)=(.*)$/);
       if (m) args[m[1]] = m[2];
@@ -45,6 +46,14 @@ const COARSE_THRESH_C = CLI["coarse-thresh-c"] !== undefined ? Number(CLI["coars
 const MIN_LOO_C = CLI["min-loo-c"] !== undefined ? Number(CLI["min-loo-c"]) : 6.8;
 // Min fraction of frames with matched-filter value > 2 sigma on the track (vetFullRes gate, both scans); default = production.
 const MIN_POS_FRAC = CLI["min-pos-frac"] !== undefined ? Number(CLI["min-pos-frac"]) : 0.7;
+// Static-source veto (Scan B/C): a track passing closer than R(mag) to a catalogued static source (Gaia + PS1 DR2 stack,
+// static_sources.json written by the hunter) on >= 1 night is residue of that source, not a mover. R is linear in mag:
+// --static-r-faint (mag >= --static-mag-faint) .. --static-r-bright (mag <= --static-mag-bright). --no-static-veto disables.
+const STATIC_VETO = { rFaint: 1.5, rBright: 3.0, magFaint: 22, magBright: 18 };
+for (const [k, o] of [["static-r-faint", "rFaint"], ["static-r-bright", "rBright"], ["static-mag-faint", "magFaint"], ["static-mag-bright", "magBright"]]) {
+  if (CLI[k] !== undefined) STATIC_VETO[o] = Number(CLI[k]);
+}
+const NO_STATIC_VETO = CLI.flags.has("noStaticVeto");
 const MAX_TRIALS_B = CLI["max-trials-b"] !== undefined ? Number(CLI["max-trials-b"]) : 25000;
 
 const DEG = Math.PI / 180;
@@ -491,6 +500,14 @@ function separableMatchedFilter(zImg, nx, ny, sigma = 1.9) {
   return out;
 }
 
+// Combined track SNR of per-frame matched-filter values: sum/sqrt(n) and leave-one-out (drop the brightest frame).
+export function trackSnr(vals) {
+  const n = vals.length;
+  if (n === 0) return { snr: NaN, looSnr: NaN };
+  const sum = vals.reduce((a, b) => a + b, 0);
+  return { snr: sum / Math.sqrt(n), looSnr: n > 1 ? (sum - Math.max(...vals)) / Math.sqrt(n - 1) : NaN };
+}
+
 // ======================== STRICT 5-GATE VETTER ON FULL 960x960 NATIVE PIXELS ========================
 function vetFullRes(frames, shifts, x0, y0, minLoo = 5.5, requireThreeNights = false) {
   const { nx, ny } = frames[0];
@@ -520,10 +537,7 @@ function vetFullRes(frames, shifts, x0, y0, minLoo = 5.5, requireThreeNights = f
   const valid = perFrame.filter((v) => v != null);
   if (valid.length < minReq) return { pass: false, reason: "too_few_epochs" };
 
-  const sum = valid.reduce((a, b) => a + b, 0);
-  const snr = sum / Math.sqrt(valid.length);
-  const maxOne = Math.max(...valid);
-  const looSnr = (sum - maxOne) / Math.sqrt(valid.length - 1);
+  const { snr, looSnr } = trackSnr(valid);
   const minVal = Math.min(...valid);
   const posFrac = valid.filter((v) => v > 2.0).length / valid.length;
   // Multi-night requirement:
@@ -771,6 +785,76 @@ function scanShiftsCoarse(frames, shifts, coarseLooThresh = 6.2) {
   return kept;
 }
 
+// ======================== STATIC-SOURCE VETO ========================
+// Veto radius (arcsec) around a static source of magnitude `mag`: rFaint for mag >= magFaint, rBright for mag <= magBright,
+// linear in between; unknown mag -> rFaint.
+export function staticVetoRadius(mag, o = STATIC_VETO) {
+  if (!Number.isFinite(mag)) return o.rFaint;
+  const t = Math.max(0, Math.min(1, (o.magFaint - mag) / (o.magFaint - o.magBright)));
+  return o.rFaint + t * (o.rBright - o.rFaint);
+}
+
+// track: [{mjd, ra, dec}] per frame (sky position of the candidate in each frame); sources: [{ra, dec, mag, src}].
+// Returns per-frame contamination: array (index = frame) of null or { sepArcsec, radiusArcsec, source } for the most
+// serious (smallest sep/R) static source closer than R(mag). Night = observing night (UTC-17:17 convention as vetFullRes).
+export function staticContamination(track, sources, o = STATIC_VETO) {
+  const rMax = Math.max(o.rFaint, o.rBright) / 3600; // deg, cheap prefilter
+  return track.map((t) => {
+    let hit = null;
+    const cosD = Math.cos(t.dec * DEG);
+    for (const s of sources) {
+      if (Math.abs(s.dec - t.dec) > rMax) continue;
+      let dRa = Math.abs(s.ra - t.ra); if (dRa > 180) dRa = 360 - dRa;
+      if (dRa * cosD > rMax) continue;
+      const sep = Math.hypot(dRa * cosD, s.dec - t.dec) * 3600;
+      const R = staticVetoRadius(s.mag, o);
+      if (sep < R && (!hit || sep / R < hit.sepArcsec / hit.radiusArcsec)) {
+        hit = { sepArcsec: Number(sep.toFixed(2)), radiusArcsec: Number(R.toFixed(2)), source: { ra: s.ra, dec: s.dec, mag: Number.isFinite(s.mag) ? Number(s.mag.toFixed(2)) : null, src: s.src || null } };
+      }
+    }
+    return hit;
+  });
+}
+
+// Veto decision. Nights with any contaminated frame are dropped; the candidate survives only if >= 2 clean nights remain
+// AND the leave-one-out SNR of the clean frames (trackSnr, same statistic/threshold as vetFullRes: minLoo) >= minLoo.
+// Returns null (nothing near the track) or { contaminatedNights, cleanNights, cleanSnr, cleanLooSnr, worst, vetoed, vetoReason }.
+export function staticVetoCheck(cand, sources, minLoo, o = STATIC_VETO) {
+  const track = cand.trackSky.map(([ra, dec, mjd]) => ({ ra, dec, mjd }));
+  const con = staticContamination(track, sources, o);
+  if (!con.some(Boolean)) return null;
+  const nightOf = (k) => Math.floor(track[k].mjd - 0.72);
+  const allNights = [...new Set(track.map((_, k) => nightOf(k)))];
+  const bad = new Set(con.map((c, k) => (c ? nightOf(k) : null)).filter((n) => n != null));
+  const clean = allNights.filter((n) => !bad.has(n));
+  const vals = track.map((_, k) => k).filter((k) => !bad.has(nightOf(k)) && cand.perFrame?.[k] != null).map((k) => cand.perFrame[k]);
+  const { snr, looSnr } = trackSnr(vals);
+  const worstK = con.reduce((b, c, k) => (c && (b < 0 || c.sepArcsec / c.radiusArcsec < con[b].sepArcsec / con[b].radiusArcsec) ? k : b), -1);
+  const okSnr = Number.isFinite(looSnr) && looSnr >= minLoo;
+  const vetoed = clean.length < 2 || !okSnr;
+  return {
+    contaminatedNights: [...bad], cleanNights: clean,
+    cleanSnr: Number.isFinite(snr) ? Number(snr.toFixed(2)) : null, cleanLooSnr: Number.isFinite(looSnr) ? Number(looSnr.toFixed(2)) : null,
+    minLoo, night: nightOf(worstK), frame: worstK, ...con[worstK], vetoed,
+    vetoReason: clean.length < 2 ? "fewer_than_2_clean_nights" : !okSnr ? "clean_snr_below_threshold" : null,
+  };
+}
+
+// Splits candidates into kept / vetoed (vetoed keep all fields + `staticVeto` with the reason; nothing is deleted).
+// Kept candidates that touched a source carry `staticContaminated` (diagnostics). No track / no PS1 -> staticVetoUnchecked=true.
+export function applyStaticVeto(cands, sources, ps1Ok, minLoo, o = STATIC_VETO) {
+  const kept = [], vetoed = [];
+  for (const c of cands) {
+    if (!sources || !c.trackSky) { kept.push({ ...c, staticVetoUnchecked: true }); continue; }
+    const r = staticVetoCheck(c, sources, minLoo, o);
+    const flag = ps1Ok ? {} : { staticVetoUnchecked: true };
+    if (!r) kept.push({ ...c, ...flag });
+    else if (r.vetoed) vetoed.push({ ...c, staticVeto: { reason: r.vetoReason === "fewer_than_2_clean_nights" ? "static_source_on_track" : "static_source_on_track_clean_snr_low", ...r } });
+    else kept.push({ ...c, ...flag, staticContaminated: r });
+  }
+  return { kept, vetoed };
+}
+
 function dedupeCandidates(list, radiusPx = 16) {
   list.sort((a, b) => b.looSnr - a.looSnr);
   const out = [];
@@ -968,6 +1052,18 @@ function main() {
   const manifest = JSON.parse(fs.readFileSync(path.join(DATA_DIR, "wild_manifest.json"), "utf8"));
   const gaiaFile = path.join(DATA_DIR, "gaia_dr4_wild.json");
   const gaiaStars = fs.existsSync(gaiaFile) ? JSON.parse(fs.readFileSync(gaiaFile, "utf8")).stars : [];
+  // Static sources for the veto: hunter's static_sources.json (Gaia + PS1 DR2 stack) or, failing that, Gaia only (-> unchecked).
+  const staticFile = path.join(DATA_DIR, "static_sources.json");
+  const staticDoc = fs.existsSync(staticFile) ? JSON.parse(fs.readFileSync(staticFile, "utf8")) : null;
+  const staticSources = NO_STATIC_VETO ? null : (staticDoc?.sources
+    || gaiaStars.filter((s) => Number.isFinite(s.ra) && Number.isFinite(s.dec)).map((s) => ({ ra: s.ra, dec: s.dec, mag: s.phot_g_mean_mag, src: "gaia" })));
+  const staticPs1Ok = !!staticDoc?.ps1?.ok;
+  const staticVeto = (cands, label, minLoo) => {
+    const r = applyStaticVeto(cands, staticSources, staticPs1Ok, minLoo);
+    for (const c of r.vetoed) console.log(`   [${label}] STATIC-VETO: D~${c.distAU} AU RA=${c.ra}, Dec=${c.dec} within ${c.staticVeto.sepArcsec}" of ${c.staticVeto.source.src} r=${c.staticVeto.source.mag} (R=${c.staticVeto.radiusArcsec}") on night ${c.staticVeto.night} -> rejected (kept in vetoed list)`);
+    if (r.kept.some((c) => c.staticVetoUnchecked)) console.log(`   [${label}] static veto UNCHECKED (${NO_STATIC_VETO ? "disabled by --no-static-veto" : staticPs1Ok ? "no track" : "PS1 catalogue unavailable; Gaia only"}) -> candidates flagged staticVetoUnchecked`);
+    return r;
+  };
 
   console.log(`=== WILD BLIND SKY SCAN: RA=${manifest.target.ra}, Dec=${manifest.target.dec} (4' x 4' = 960x960 px) ===`);
   console.log("1) Loading, calibrating, Gaia-masking, and PSF-filtering real PS1 r/i warps...");
@@ -1042,13 +1138,17 @@ function main() {
         for (let x0 = 120; x0 <= ref.nx - 120; x0 += 20) {
           const sky0 = wcsPixelToSky(ref.header, x0, y0);
           let allOk = true;
+          const trk = [];
           for (const f of subset) {
             const sky = predictSkyPosition(sky0.ra, sky0.dec, ref.mjd, D, vE, vN, f.mjd);
+            trk.push({ ra: sky.ra, dec: sky.dec, mjd: f.mjd });
             const px = wcsSkyToPixel(f.header, sky.ra, sky.dec);
             const ix = Math.round(px.x), iy = Math.round(px.y);
             if (ix < 25 || ix >= f.nx - 25 || iy < 25 || iy >= f.ny - 25) { allOk = false; break; }
             if (!Number.isFinite(f.mf[iy * f.nx + ix])) { allOk = false; break; }
           }
+          // Honest self-test: do not inject on top of a static source (the veto would rightly reject it).
+          if (allOk && staticSources && staticContamination(trk, staticSources).some(Boolean)) allOk = false;
           if (allOk) {
             const d = Math.hypot(x0 - preferX, y0 - preferY);
             if (d < bestDist) { bestDist = d; best = { x0, y0 }; }
@@ -1177,7 +1277,7 @@ function main() {
         });
         const v = vetFullRes(subset, shifts, px0, py0, minLoo, requireThreeNights);
         if (v.pass && (!best || v.looSnr > best.v.looSnr)) {
-          best = { v, vE, vN };
+          best = { v, vE, vN, shifts };
         }
       }
     }
@@ -1215,6 +1315,7 @@ function main() {
               const est = distanceFromRate(L, D, [best.vE, best.vN], opts.dRange[0], opts.dRange[1]);
               const cand = {
                 scan: opts.scan,
+                trackSky: subset.map((f, k) => { const p = wcsPixelToSky(f.header, best.v.x + best.shifts[k].dx, best.v.y + best.shifts[k].dy); return [Number(p.ra.toFixed(6)), Number(p.dec.toFixed(6)), Number(f.mjd.toFixed(5))]; }),
                 classGuess: opts.classGuess(est.D),
                 distAU: Number(est.D.toFixed(1)),
                 distRangeAU: est.range ? est.range.map((d) => Number(d.toFixed(1))) : null,
@@ -1265,8 +1366,9 @@ function main() {
   } else {
     console.log("   Skipped Scan B: requires >= 2 distinct nights within 2.5 days.");
   }
-  const scanBCands = dedupeCandidates(scanBRaw, 16);
-  markSynthetic(scanBCands);
+  const scanBDedup = dedupeCandidates(scanBRaw, 16);
+  markSynthetic(scanBDedup);
+  const { kept: scanBCands, vetoed: scanBVetoed } = staticVeto(scanBDedup, "B", optsB.minLoo);
   console.log(`   Scan B tested ${countB} PSF-matched 3D orbits -> ${scanBCands.length} vetted moving detections!`);
   scanBCands.forEach((c, i) => {
     const tag = c.skybot.status === "KNOWN_MPC" ? `KNOWN: ${c.skybot.match.name}` : skybotTag(c);
@@ -1297,8 +1399,9 @@ function main() {
   } else {
     console.log("   Skipped Scan C: requires >= 3 distinct observing nights to prevent under-constrained 2-night linkages.");
   }
-  const scanCCands = dedupeCandidates(scanCRaw, 16);
-  markSynthetic(scanCCands);
+  const scanCDedup = dedupeCandidates(scanCRaw, 16);
+  markSynthetic(scanCDedup);
+  const { kept: scanCCands, vetoed: scanCVetoed } = staticVeto(scanCDedup, "C", optsC.minLoo);
   console.log(`   Scan C tested ${countC} PSF-matched 3D orbits -> ${scanCCands.length} vetted moving detections!`);
   scanCCands.forEach((c, i) => {
     const tag = c.skybot.status === "KNOWN_MPC" ? `KNOWN: ${c.skybot.match.name}` : skybotTag(c);
@@ -1391,6 +1494,8 @@ function main() {
     skybotTotalInCone: (manifest.skybot || []).reduce((a, n) => a + (n.count || 0), 0),
     skybotInFrameChecks: skybotChecks,
     detections: { scanA_fast: scanACands, scanB_kbo: scanBCands, scanC_extreme_p9: scanCCands },
+    staticVeto: { enabled: !NO_STATIC_VETO, params: STATIC_VETO, sources: staticSources?.length ?? 0, ps1Ok: staticPs1Ok, ps1: staticDoc?.ps1 ?? null },
+    vetoedDetections: { scanB_kbo: scanBVetoed, scanC_extreme_p9: scanCVetoed },
   };
   const defaultName = `wild_scan_RA${manifest.target.ra.toFixed(3)}_Dec${manifest.target.dec.toFixed(3)}.json`;
   // Self-test output never overwrites the production file: "_selftest" is inserted (see selftestName()).

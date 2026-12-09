@@ -35,6 +35,9 @@ function parseArgs() {
 const CLI = parseArgs();
 const FIELD_RA = CLI.ra !== undefined ? Number(CLI.ra) : 78.061;
 const FIELD_DEC = CLI.dec !== undefined ? Number(CLI.dec) : 18.975;
+const FIX_CENTER = CLI.flags.has("fix-center"); // tile grid centred exactly on --ra/--dec (+offsets), not on the mean exposure centre
+const SELECT_RA = CLI["select-ra"] !== undefined ? Number(CLI["select-ra"]) : FIELD_RA; // exposures are picked by footprint containing this point
+const SELECT_DEC = CLI["select-dec"] !== undefined ? Number(CLI["select-dec"]) : FIELD_DEC;
 const BAND = (CLI.band || "r").toLowerCase();
 const DATE_MIN = CLI["date-min"] || "2008-01-01";
 const DATE_MAX = CLI["date-max"] || "2026-12-31";
@@ -57,6 +60,8 @@ const WORK_DIR = path.resolve(CLI.workdir || path.join(__dirname, `data_${PREFIX
 const OUT_DIR = path.resolve(CLI.out || path.join(__dirname, "results"));
 const MIN_GAIA_MATCHES = CLI["min-gaia"] ? Number(CLI["min-gaia"]) : 5; // frames with fewer matched Gaia stars have no measured ZP/FWHM -> rejected
 const MIN_OVERLAP = CLI["min-overlap"] ? Number(CLI["min-overlap"]) : 0.65; // MegaCam inter-row CCD gaps (~80") can cut ~1/3 of a 4' tile; chip-gap NaNs are handled downstream
+const ONLY_TILES = CLI["only-tiles"] ? new Set(CLI["only-tiles"].split(",").map((x) => x.trim()).filter(Boolean)) : null; // e.g. CFHT_T2_2 (re-run selected tiles only; grid geometry unchanged)
+const EXCLUDE_OBS = new Set((CLI["exclude-obs"] || "").split(",").map((x) => x.trim()).filter(Boolean)); // obsIds dropped per-tile AFTER planning (tile centres stay identical)
 const NEG_HOLE_K = CLI["neg-k"] ? Number(CLI["neg-k"]) : 5.0; // static-stack negative-defect cut at median - K*sigma
 
 // ======================== FITS READER (MULTI-EXTENSION UNCOMPRESSED IMAGE) & WRITER ========================
@@ -282,16 +287,31 @@ function reprojectMultiCCD(images, ra0, dec0, nx, ny) {
 }
 
 // ======================== CADC TAP QUERY, CUTOUT STREAMER, GAIA DR4 & SKYBOT (568) ========================
-async function fetchHard(url, opts = {}, timeoutMs = 30000) {
-  const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), timeoutMs);
-  try {
-    const r = await fetch(url, { ...opts, signal: ac.signal });
-    const buf = Buffer.from(await r.arrayBuffer());
-    return { ok: r.ok, status: r.status, buf, text: () => buf.toString("utf8") };
-  } finally {
-    clearTimeout(timer);
+const sleepMs = (ms) => new Promise((res) => setTimeout(res, ms));
+// Transient = network error/timeout (thrown), 408, 429, any 5xx (CADC haproxy returns 503 "No server is available" in bursts).
+const isTransientStatus = (st) => st === 408 || st === 429 || st >= 500;
+// Single choke point for all HTTP: retries transient failures with exponential backoff (1.5s, 3s, 6s...) so that the
+// set of tiles/frames processed does not depend on momentary archive hiccups. Permanent 4xx is returned immediately.
+async function fetchHard(url, opts = {}, timeoutMs = 30000, attempts = 4) {
+  let lastErr = null, last = null;
+  for (let att = 1; att <= attempts; att++) {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), timeoutMs);
+    try {
+      const r = await fetch(url, { ...opts, signal: ac.signal });
+      const buf = Buffer.from(await r.arrayBuffer());
+      last = { ok: r.ok, status: r.status, buf, text: () => buf.toString("utf8") };
+      lastErr = null;
+      if (!isTransientStatus(r.status)) return last;
+    } catch (e) {
+      lastErr = e;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (att < attempts) await sleepMs(1500 * 2 ** (att - 1));
   }
+  if (lastErr && !last) throw lastErr;
+  return last;
 }
 
 function lambdaToBand(emMinM, emMaxM) {
@@ -399,13 +419,10 @@ function selectMultiNightBurst(exps) {
 
 async function fetchCadcCutout(exp, ra, dec, radiusDeg = 0.045) {
   const url = `https://ws.cadc-ccda.hia-iha.nrc-cnrc.gc.ca/caom2ops/sync?ID=${encodeURIComponent(exp.artifactId)}&CIRCLE=${ra.toFixed(5)}+${dec.toFixed(5)}+${radiusDeg.toFixed(4)}`;
-  for (let att = 1; att <= 3; att++) {
-    try {
-      const r = await fetchHard(url, {}, 35000);
-      if (r.ok && r.buf.length > 2880) return r.buf;
-    } catch {}
-    await new Promise((res) => setTimeout(res, 1200 * att));
-  }
+  try {
+    const r = await fetchHard(url, {}, 35000); // retries/backoff handled in fetchHard
+    if (r.ok && r.buf.length > 2880) return r.buf;
+  } catch {}
   return null;
 }
 
@@ -435,6 +452,37 @@ async function fetchGaiaDR4(ra, dec, boxHalfDeg = 0.25) {
     } catch {}
   }
   return [];
+}
+
+// PS1 DR2 stack point sources (MAST) for the static-source veto: ONE cone query per field, cached on disk, retried by fetchHard.
+// Returns { ok, reason, sources:[{ra,dec,mag,src:"ps1"}] }; ok=false on any failure/truncation (callers flag candidates unchecked).
+const PS1_PAGESIZE = 200000;
+async function fetchPS1Static(ra, dec, radiusDeg) {
+  const cacheDir = path.join(__dirname, "cache_ps1");
+  const cacheFile = path.join(cacheDir, `ps1_dr2_stack_${ra.toFixed(3)}_${dec.toFixed(3)}_${radiusDeg.toFixed(3)}.csv`);
+  let text = null, fromCache = false;
+  if (fs.existsSync(cacheFile)) { text = fs.readFileSync(cacheFile, "utf8"); fromCache = true; }
+  else {
+    const url = `https://catalogs.mast.stsci.edu/api/v0.1/panstarrs/dr2/stack.csv?ra=${ra.toFixed(5)}&dec=${dec.toFixed(5)}&radius=${radiusDeg.toFixed(4)}&columns=[objID,raMean,decMean,rPSFMag,iPSFMag,gPSFMag,primaryDetection]&primaryDetection=1&pagesize=${PS1_PAGESIZE}`;
+    try {
+      const r = await fetchHard(url, {}, 120000);
+      if (!r || !r.ok) return { ok: false, reason: `PS1 HTTP ${r?.status}`, sources: [] };
+      text = r.text();
+    } catch (e) { return { ok: false, reason: `PS1 fetch error: ${e.message}`, sources: [] }; }
+  }
+  const lines = text.trim().split(/\r?\n/);
+  if (!lines[0]?.startsWith("objID") || lines.length < 2) return { ok: false, reason: "PS1 reply empty/malformed", sources: [] };
+  if (lines.length - 1 >= PS1_PAGESIZE) return { ok: false, reason: `PS1 reply truncated at ${PS1_PAGESIZE} rows`, sources: [] };
+  if (!fromCache) { fs.mkdirSync(cacheDir, { recursive: true }); fs.writeFileSync(cacheFile + ".tmp", text); fs.renameSync(cacheFile + ".tmp", cacheFile); }
+  const sources = [];
+  for (const l of lines.slice(1)) {
+    const p = l.split(",");
+    const sra = Number(p[1]), sdec = Number(p[2]);
+    if (!Number.isFinite(sra) || !Number.isFinite(sdec)) continue;
+    const mag = [p[3], p[4], p[5]].map(Number).find((m) => Number.isFinite(m) && m > -900 && m < 40); // r, else i, else g
+    sources.push({ ra: sra, dec: sdec, mag: mag ?? null, src: "ps1" });
+  }
+  return { ok: true, reason: fromCache ? "cache" : "mast", sources };
 }
 
 // Returns objects[] (each tagged with its epochMjd) or null when the query failed after one retry.
@@ -700,7 +748,7 @@ async function main() {
     }));
     console.log(`1) Reused ${burst.length} verified CFHT exposures directly from ${path.basename(REUSE_CATALOG)} (skipped CADC TAP!).`);
   } else {
-    const allExps = await queryCadcCFHT(FIELD_RA, FIELD_DEC, BAND);
+    const allExps = await queryCadcCFHT(SELECT_RA, SELECT_DEC, BAND);
     console.log(`1) CADC TAP returned ${allExps.length} calibrated MegaPrime ${BAND}-band exposures (>=${MIN_EXPTIME}s).`);
     burst = selectMultiNightBurst(allExps);
   }
@@ -711,8 +759,8 @@ async function main() {
   const obsNight = (mjd) => Math.floor(mjd - 0.72);
   const nights = new Set(burst.map((e) => obsNight(e.mjd))).size;
   const span = burst[burst.length - 1].mjd - burst[0].mjd;
-  const meanRa = burst.reduce((s, e) => s + e.ra, 0) / burst.length + OFFSET_RA_DEG;
-  const meanDec = burst.reduce((s, e) => s + e.dec, 0) / burst.length + OFFSET_DEC_DEG;
+  const meanRa = (FIX_CENTER ? FIELD_RA : burst.reduce((s, e) => s + e.ra, 0) / burst.length) + OFFSET_RA_DEG;
+  const meanDec = (FIX_CENTER ? FIELD_DEC : burst.reduce((s, e) => s + e.dec, 0) / burst.length) + OFFSET_DEC_DEG;
   console.log(`2) Selected ${burst.length} exposures across ${nights} nights (span=${span.toFixed(1)}d, center=${meanRa.toFixed(4)}°, +${meanDec.toFixed(4)}°):`);
   burst.forEach((e, i) => console.log(`   [${i}] ${e.dateObs} | ${e.filter} | ${Math.round(e.exptime)}s | obs=${e.obsId} | RA=${e.ra.toFixed(4)} Dec=${e.dec.toFixed(4)}`));
 
@@ -737,6 +785,12 @@ async function main() {
   const boxHalf = Math.max(0.18, (GRID_N * stepDeg) / 2 + 0.08);
   const allGaia = await fetchGaiaDR4(meanRa, meanDec, boxHalf);
   console.log(`   Retrieved ${allGaia.length} Gaia DR4 stars for field.`);
+
+  // Static sources for the scanner's veto (Gaia + PS1 DR2 stack); one PS1 query for the whole field.
+  const ps1 = CLI.flags.has("no-static-veto")
+    ? { ok: false, reason: "disabled (--no-static-veto)", sources: [] }
+    : await fetchPS1Static(meanRa, meanDec, boxHalf * Math.SQRT2 + 0.02);
+  console.log(`   PS1 DR2 stack static sources: ${ps1.ok ? `${ps1.sources.length} (${ps1.reason})` : `UNAVAILABLE (${ps1.reason}) -> candidates will be flagged staticVetoUnchecked`}.`);
 
   const uniqueSkybot = new Map();
   const nightMjds = [...new Set(burst.map((e) => obsNight(e.mjd)))].map((nk) => burst.find((e) => obsNight(e.mjd) === nk).mjd);
@@ -770,6 +824,8 @@ async function main() {
     exposuresUsed: burst.map((e) => ({ obsId: e.obsId, dateObs: e.dateObs, filter: e.filter, exptime: Math.round(e.exptime), mjd: e.mjd, timeRef: "mid", ra: e.ra, dec: e.dec })),
     tiles: [],
     blindDetections: [],
+    vetoedDetections: [], // rejected by the static-source veto (kept for review, each has .staticVeto with the reason)
+    staticVeto: { ps1Ok: ps1.ok, ps1Reason: ps1.reason, ps1Sources: ps1.sources.length },
     skybotObjects: [...uniqueSkybot.values()],
     summary: { tilesCompleted: 0, activeTiles: 0, totalOrbitsTested: 0, scanB: 0, scanC: 0, ghostsRejected: 0, blindDetections: 0, skybotUniqueObjects: uniqueSkybot.size, runtimeMin: 0 },
   };
@@ -784,17 +840,24 @@ async function main() {
 
   for (let ti = 0; ti < tilePlan.length; ti++) {
     const t = tilePlan[ti];
+    if (ONLY_TILES && !ONLY_TILES.has(t.tileId)) continue;
     const tDir = path.join(WORK_DIR, t.tileId);
     fs.mkdirSync(tDir, { recursive: true });
     console.log(`\n--- Tile ${t.tileId} (${ti + 1}/${tilePlan.length}): RA=${t.ra}, Dec=${t.dec} ---`);
 
     const tileGaia = allGaia.filter((s) => Math.hypot((s.ra - t.ra) * cosD, s.dec - t.dec) <= 0.06);
     fs.writeFileSync(path.join(tDir, "gaia_dr4_wild.json"), JSON.stringify({ stars: tileGaia }));
+    const tileStatic = [
+      ...tileGaia.map((s) => ({ ra: s.ra, dec: s.dec, mag: Number.isFinite(s.phot_g_mean_mag) ? s.phot_g_mean_mag : null, src: "gaia" })),
+      ...ps1.sources.filter((s) => Math.hypot((s.ra - t.ra) * cosD, s.dec - t.dec) <= 0.065),
+    ];
+    fs.writeFileSync(path.join(tDir, "static_sources.json"), JSON.stringify({ ps1: { ok: ps1.ok, reason: ps1.reason }, sources: tileStatic }));
 
     // Fetch CADC SODA cutouts in batches of 4
     const rawFrames = [];
-    for (let i = 0; i < burst.length; i += 4) {
-      const batch = burst.slice(i, i + 4);
+    const tileBurst = burst.filter((e) => !EXCLUDE_OBS.has(e.obsId));
+    for (let i = 0; i < tileBurst.length; i += 4) {
+      const batch = tileBurst.slice(i, i + 4);
       const bufs = await Promise.all(batch.map((e) => fetchCadcCutout(e, t.ra, t.dec, 0.045)));
       for (let j = 0; j < batch.length; j++) {
         const exp = batch[j], buf = bufs[j];
@@ -919,7 +982,8 @@ async function main() {
     const scanArgs = [path.join(__dirname, "wild_scan_run.mjs"), `--dir=${tDir}`, `--out=${tDir}`, `--outfile=wild_scan_results.json`];
     if (SELF_TEST) scanArgs.push("--self-test");
     if (CLI.flags.has("null-test")) scanArgs.push("--null-test");
-    for (const k of ["inject-p9-mag", "inject-kbo-mag", "max-trials-b", "max-trials-c", "gate-night2", "gate-night3", "coarse-thresh-c", "min-loo-c", "min-pos-frac", "null-seed"]) if (CLI[k] !== undefined) scanArgs.push(`--${k}=${CLI[k]}`);
+    if (CLI.flags.has("no-static-veto")) scanArgs.push("--no-static-veto");
+    for (const k of ["inject-p9-mag", "inject-kbo-mag", "max-trials-b", "max-trials-c", "gate-night2", "gate-night3", "coarse-thresh-c", "min-loo-c", "min-pos-frac", "null-seed", "static-r-faint", "static-r-bright", "static-mag-faint", "static-mag-bright"]) if (CLI[k] !== undefined) scanArgs.push(`--${k}=${CLI[k]}`);
     const tSpawn = Date.now();
     const run = spawnSync(process.execPath, scanArgs, { encoding: "utf8", maxBuffer: 20 * 1024 * 1024 });
     if (run.stdout) process.stdout.write(run.stdout);
@@ -942,6 +1006,8 @@ async function main() {
 
     catalog.tiles.push({ tileId: t.tileId, ra: t.ra, dec: t.dec, warps: warpsMeta.length, depth5Sigma: medDepth, astromArcsec: medAstrom, fwhmPx: medFwhm, orbitsTested: orb, detections: dets.length });
     catalog.blindDetections.push(...dets);
+    const vet = [...(res?.vetoedDetections?.scanB_kbo || []), ...(res?.vetoedDetections?.scanC_extreme_p9 || [])].map((d) => ({ ...d, tileId: t.tileId }));
+    catalog.vetoedDetections.push(...vet);
     catalog.summary.tilesCompleted++;
     if (orb.total > 0) catalog.summary.activeTiles++;
     catalog.summary.totalOrbitsTested += orb.total;
@@ -951,6 +1017,7 @@ async function main() {
   }
 
   catalog.summary.blindDetections = catalog.blindDetections.length;
+  catalog.summary.staticVetoed = catalog.vetoedDetections.length;
   catalog.summary.runtimeMin = Number(((Date.now() - t0) / 60000).toFixed(2));
 
   // Self-test never overwrites the real catalog/map.
