@@ -1,7 +1,7 @@
 {
   "name": "planet9-pilot",
   "version": "0.1.0",
-  "description": "Zero-dependency Node.js outer Solar System & Planet Nine discovery pipeline across Pan-STARRS1, DECam 4m (RICE_1 .fits.fz streaming), and Vera C. Rubin 8.4m LSST (Fink HelioLinC-3D).",
+  "description": "Zero-dependency Node.js shift-and-stack search for Planet Nine and distant TNOs in the CFHT MegaCam archive (CADC).",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -16,6 +16,12 @@
     "node": ">=18.0.0"
   },
   "scripts": {
+    "test": "for t in test_*.mjs; do node $t || exit 1; done",
+    "inventory": "node cfht_inventory.mjs",
+    "rank": "node p9_cfht_ranking.mjs",
+    "scan": "node stage2_run.mjs",
+    "hunt": "node cfht_area_a_hunter.mjs",
+    "blink": "node cfht_epoch_blink.mjs",
     "fetch:gaia": "node probe_schema.mjs",
     "sim:gaia": "node feasibility_sim.mjs",
     "fetch:ps1": "node fetch_option_b.mjs",
@@ -32,16 +38,13 @@
   "keywords": [
     "astronomy",
     "planet-nine",
-    "gaia-dr4",
-    "pan-starrs",
-    "decam",
-    "vera-rubin",
-    "lsst",
-    "heliolinc",
-    "kuiper-belt",
+    "cfht",
+    "megacam",
+    "cadc",
     "shift-and-stack",
     "trans-neptunian-objects",
-    "astrophysics",
-    "fits"
+    "kuiper-belt",
+    "fits",
+    "slow-movers"
   ]
 }

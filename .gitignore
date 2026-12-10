@@ -15,32 +15,16 @@ Thumbs.db
 .env
 TODO.md
 
-# Ignore per-campaign generated outputs; keep only flagship README reports & discovery watchlist
+# Generated outputs are ignored; only results produced by the audited (bugfix/01) CFHT pipeline are published
 results/*
-!results/survey_ledger.svg
-!results/survey_ledger.json
-!results/rubin_v61_xmmlss_mega_rubin_board.svg
-!results/rubin_v61_xmmlss_mega_rubin_catalog.json
-!results/rubin_v62_deep_xmmlss_rubin_board.svg
-!results/rubin_v62_deep_xmmlss_rubin_catalog.json
-!results/rubin_v61_cosmos_mega_rubin_board.svg
-!results/rubin_v61_cosmos_mega_rubin_catalog.json
-!results/uncataloged_sso_watchlist.md
-!results/uncataloged_sso_watchlist.json
-!results/precovery_2025_board.svg
-!results/precovery_2025_orbits.json
-!results/precovery_3opp_board.svg
-!results/precovery_3opp_orbits.json
-!results/mpc_submissions/
-!results/mpc_submissions/*
-!results/etno_nox_fingerprint.svg
-!results/mpc_distant_deep_analysis.svg
-!results/mpc_distant_deep_analysis.json
-!results/nox_nbody_constraints.svg
-!results/nox_nbody_constraints.json
-!results/feasibility_report.svg
-!results/step1_blind_scanner_report.svg
 !results/cfht_inventory_*.json
+!results/cfht_coverage_*.json
+!results/p9_cfht_ranking.json
+!results/p9_cfht_ranking.md
+!results/cfht_p9s1_*_catalog.json
+!results/slow_mover/
+results/slow_mover/*
+!results/slow_mover/report_loo.txt
 
 # PS1 DR2 stack cone cache (static-source veto)
 cache_ps1/
