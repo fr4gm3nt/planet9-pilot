@@ -90,6 +90,7 @@ const catPath = (ch) => path.join(__dirname, "results", `${ch.id}_catalog.json`)
 const queue = chunks.filter((ch) => !fs.existsSync(catPath(ch)));
 console.log(`to run: ${queue.length} (already done: ${chunks.length - queue.length})`);
 let finished = 0, failed = 0, stopped = false;
+if (queue.length) await cadcUp(); // --max-hours clock starts when CADC is up, not while waiting for it
 const t0 = Date.now(), deadline = A["max-hours"] ? t0 + +A["max-hours"] * 36e5 : Infinity, durs = [];
 const meanDur = () => (durs.length ? durs.reduce((a, b) => a + b, 0) / durs.length : 0); // ponytail: first wave always starts
 async function worker() {
