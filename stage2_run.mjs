@@ -5,7 +5,9 @@
 // catalog JSON exists is skipped. Every Nth chunk also runs --null-test (seeded by chunk index).
 //
 //   node stage2_run.mjs --dry-run          # plan only: chunks, tiles, area
-//   node stage2_run.mjs [--jobs=15] [--chunk=4] [--null-every=5] [--gates=B|def]
+//   other field: --box=raMin,raMax,decMin,decMax --dates=YYYY-MM-DD..YYYY-MM-DD [--band=r] [--prefix=cfht_p9s2]  (needs cached *_sr.csv)
+//   node stage2_run.mjs [--jobs=15] [--chunk=4] [--null-every=5] [--gates=B|def] [--max-hours=4]
+//   --max-hours: stop starting chunks once now + mean chunk time would pass N h; running chunks finish, rerun resumes.
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -16,19 +18,26 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const A = Object.fromEntries(process.argv.slice(2).map((s) => s.replace(/^--/, "").split("=")).map(([k, v]) => [k, v ?? true]));
 const JOBS = +(A.jobs ?? 15), G = +(A.chunk ?? 4), NULL_EVERY = +(A["null-every"] ?? 5), DRY = !!A["dry-run"];
 const GATES = (A.gates ?? "B") === "B" ? ["--gate-night2=1.5", "--gate-night3=1.0", "--coarse-thresh-c=5.6", "--min-loo-c=5.8"] : [];
-const BOX = { raMin: 75.2, raMax: 90.8, decMin: 8.9, decMax: 14.9 };
-const DATE_MIN = "2015-10-14", DATE_MAX = "2015-10-20";
+const [bRa0, bRa1, bDec0, bDec1] = (A.box ?? "75.2,90.8,8.9,14.9").split(",").map(Number);
+const BOX = { raMin: bRa0, raMax: bRa1, decMin: bDec0, decMax: bDec1 };
+const [DATE_MIN, DATE_MAX] = (A.dates ?? "2015-10-14..2015-10-20").split("..");
+const BAND = A.band ?? "r", PREFIX = A.prefix ?? "cfht_p9s2";
+const [LAM0, LAM1] = { r: [550, 690], g: [400, 550], i: [690, 850] }[BAND] ?? (() => { throw new Error("unsupported --band"); })();
 const STEP = 3.85 / 60, DEG = Math.PI / 180, MJD0 = Date.parse(DATE_MIN) / 864e5 + 40587, MJD1 = Date.parse(DATE_MAX) / 864e5 + 40588;
 const LOG_DIR = path.join(__dirname, "results", "stage2_logs");
 
 // ---- >=3-night r-band coverage from cached s_region inventory (cfht_inventory.mjs --coverage)
 const exps = [];
-for (const f of ["ra73-88_dec9_15_sr.csv", "ra88-93_dec9_15_sr.csv"]) {
-  const lines = fs.readFileSync(path.join(__dirname, "data", "cfht_inventory", f), "utf8").trim().split(/\r?\n/), h = parseCSVLine(lines[0]);
+const invDir = path.join(__dirname, "data", "cfht_inventory");
+// 2015 default: the two small strip CSVs; otherwise every cached s_region CSV whose RA range overlaps the box
+const srFiles = A.box ? fs.readdirSync(invDir).filter((f) => { const m = f.match(/^ra(\d+)-(\d+)_dec-45_45_sr\.csv$/); return m && +m[1] < BOX.raMax && +m[2] > BOX.raMin; }) : ["ra73-88_dec9_15_sr.csv", "ra88-93_dec9_15_sr.csv"];
+if (!srFiles.length) throw new Error("no cached s_region CSV covers the box (run cfht_inventory.mjs fetch first)");
+for (const f of srFiles) {
+  const lines = fs.readFileSync(path.join(invDir, f), "utf8").trim().split(/\r?\n/), h = parseCSVLine(lines[0]);
   for (const l of lines.slice(1)) {
     const o = Object.fromEntries(parseCSVLine(l).map((v, i) => [h[i], v]));
     const lam = ((+o.em_min + +o.em_max) / 2) * 1e9, mjd = +o.t_min + +o.t_exptime / 172800;
-    if (lam >= 550 && lam < 690 && mjd >= MJD0 && mjd < MJD1) exps.push({ sreg: o.s_region, mjd, exp: +o.t_exptime });
+    if (lam >= LAM0 && lam < LAM1 && mjd >= MJD0 && mjd < MJD1) exps.push({ sreg: o.s_region, mjd, exp: +o.t_exptime });
   }
 }
 const grid = nightGrid(exps, BOX);
@@ -52,13 +61,14 @@ for (let r = 0, dec = BOX.decMin + W / 2; dec - W / 2 < BOX.decMax; r++, dec += 
       if (nightsAt(ta, td) >= 3 && d < best) { best = d; sel = [ta, td]; }
     }
     if (nightsAt(ra, dec) >= 3) sel = [ra, dec];
-    if (tiles.length) chunks.push({ id: `cfht_p9s2_r${String(r).padStart(2, "0")}_c${String(c).padStart(2, "0")}`, ra: +ra.toFixed(5), dec: +dec.toFixed(5), sel: sel && sel.map((x) => +x.toFixed(5)), tiles });
+    if (tiles.length) chunks.push({ id: `${PREFIX}_r${String(r).padStart(2, "0")}_c${String(c).padStart(2, "0")}`, ra: +ra.toFixed(5), dec: +dec.toFixed(5), sel: sel && sel.map((x) => +x.toFixed(5)), tiles });
   }
 }
 chunks.forEach((ch, i) => (ch.nullSeed = i % NULL_EVERY === 0 ? i + 1 : null));
 const nTiles = chunks.reduce((s, c) => s + c.tiles.length, 0), tileDeg2 = STEP * STEP;
-console.log(`exposures(r, ${DATE_MIN}..${DATE_MAX})=${exps.length} | chunks=${chunks.length} (${G}x${G}) | tiles=${nTiles} (~${(nTiles * tileDeg2).toFixed(2)} deg2) | null-test chunks=${chunks.filter((c) => c.nullSeed).length} | jobs=${JOBS}`);
-if (!(nTiles * tileDeg2 > 4 && nTiles * tileDeg2 < 9)) throw new Error("sanity: tile area should be ~6-7 deg2 (>=3-night strip 5.95 deg2 plus edges)");
+console.log(`exposures(${BAND}, ${DATE_MIN}..${DATE_MAX})=${exps.length} | chunks=${chunks.length} (${G}x${G}) | tiles=${nTiles} (~${(nTiles * tileDeg2).toFixed(2)} deg2) | null-test chunks=${chunks.filter((c) => c.nullSeed).length} | jobs=${JOBS}`);
+if (!A.box && !(nTiles * tileDeg2 > 4 && nTiles * tileDeg2 < 9)) throw new Error("sanity: tile area should be ~6-7 deg2 (>=3-night strip 5.95 deg2 plus edges)");
+if (!nTiles) throw new Error("no >=3-night tiles in box/dates");
 const moved = chunks.filter((ch) => ch.sel && (ch.sel[0] !== ch.ra || ch.sel[1] !== ch.dec)), orphan = chunks.filter((ch) => !ch.sel);
 console.log(`frame selection moved off chunk centre: ${moved.length} chunks | no >=3-night tile centre (corner-only, may yield nothing): ${orphan.length} chunks, ${orphan.reduce((s, c) => s + c.tiles.length, 0)} tiles`);
 if (DRY) process.exit(0);
@@ -79,13 +89,17 @@ fs.mkdirSync(LOG_DIR, { recursive: true });
 const catPath = (ch) => path.join(__dirname, "results", `${ch.id}_catalog.json`);
 const queue = chunks.filter((ch) => !fs.existsSync(catPath(ch)));
 console.log(`to run: ${queue.length} (already done: ${chunks.length - queue.length})`);
-let finished = 0, failed = 0;
-const t0 = Date.now();
+let finished = 0, failed = 0, stopped = false;
+const t0 = Date.now(), deadline = A["max-hours"] ? t0 + +A["max-hours"] * 36e5 : Infinity, durs = [];
+const meanDur = () => (durs.length ? durs.reduce((a, b) => a + b, 0) / durs.length : 0); // ponytail: first wave always starts
 async function worker() {
-  for (let ch; (ch = queue.shift()); ) {
+  for (let ch; (ch = queue[0]); ) {
+    if (Date.now() + meanDur() > deadline) { stopped = true; return; }
+    queue.shift();
     await cadcUp();
+    const tc = Date.now();
     const logPath = path.join(LOG_DIR, `${ch.id}.log`), log = fs.openSync(logPath, "w");
-    const args = ["cfht_area_a_hunter.mjs", `--ra=${ch.ra}`, `--dec=${ch.dec}`, "--fix-center", ...(ch.sel ? [`--select-ra=${ch.sel[0]}`, `--select-dec=${ch.sel[1]}`] : []), "--band=r", `--date-min=${DATE_MIN}`, `--date-max=${DATE_MAX}`,
+    const args = ["cfht_area_a_hunter.mjs", `--ra=${ch.ra}`, `--dec=${ch.dec}`, "--fix-center", ...(ch.sel ? [`--select-ra=${ch.sel[0]}`, `--select-dec=${ch.sel[1]}`] : []), `--band=${BAND}`, `--date-min=${DATE_MIN}`, `--date-max=${DATE_MAX}`,
       `--grid=${G}`, "--max-frames=12", "--min-overlap=0.5", `--only-tiles=${ch.tiles.join(",")}`, `--prefix=${ch.id}`, ...GATES,
       ...(ch.nullSeed ? ["--null-test", `--null-seed=${ch.nullSeed}`] : [])];
     const code = await new Promise((res) => spawn("node", args, { cwd: __dirname, stdio: ["ignore", log, log] }).on("exit", res));
@@ -95,8 +109,9 @@ async function worker() {
     if (code !== 0 || !fs.existsSync(catPath(ch))) status = `FAILED exit=${code}`;
     else if (fails >= MAX_CUTOUT_FAILS) { fs.renameSync(catPath(ch), catPath(ch).replace("_catalog.json", "_partial.json")); status = `PARTIAL (${fails} cutouts failed)`; }
     status === "ok" ? finished++ : failed++;
+    durs.push(Date.now() - tc);
     console.log(`[${new Date().toISOString().slice(11, 19)}] ${ch.id} ${status} | ok=${finished} retry-later=${failed} left=${queue.length}`);
   }
 }
 await Promise.all(Array.from({ length: Math.min(JOBS, queue.length) }, worker));
-console.log(`ALL DONE: ok=${finished} retry-later=${failed} in ${((Date.now() - t0) / 36e5).toFixed(1)} h${failed ? " — rerun the script to retry them" : ""}`);
+console.log(`${stopped ? `STOPPED at --max-hours (${queue.length} chunks left, rerun to continue)` : "ALL DONE"}: ok=${finished} retry-later=${failed} in ${((Date.now() - t0) / 36e5).toFixed(1)} h${failed ? " — rerun the script to retry them" : ""}`);
