@@ -45,9 +45,10 @@ function addPsf(img, x, y, flux, sg) {
 
 const median = (a) => { const s = [...a].sort((p, q) => p - q), n = s.length; return n % 2 ? s[n >> 1] : 0.5 * (s[n / 2 - 1] + s[n / 2]); };
 // Same recipe as cfht_area_a_hunter.buildPerNightMedianStack: median of frames within a night, then median across nights.
-function perNightMedianStack(frames) {
+const nightOf = (i) => Math.floor(MJDS[i] - 0.72);
+function perNightMedianStack(frames, excludeNight = null) {
   const nights = new Map();
-  frames.forEach((f, i) => { const k = Math.floor(MJDS[i] - 0.72); if (!nights.has(k)) nights.set(k, []); nights.get(k).push(f); });
+  frames.forEach((f, i) => { const k = nightOf(i); if (k === excludeNight) return; if (!nights.has(k)) nights.set(k, []); nights.get(k).push(f); });
   const nm = [...nights.values()].map((arr) => { const o = new Float32Array(N * N); for (let i = 0; i < N * N; i++) o[i] = median(arr.map((f) => f[i])); return o; });
   const out = new Float32Array(N * N);
   for (let i = 0; i < N * N; i++) out[i] = median(nm.map((m) => m[i]));
@@ -55,9 +56,10 @@ function perNightMedianStack(frames) {
 }
 
 const DEFAULT_START = [[190, 200], [700, 230], [230, 720], [700, 700]];
-// objs: [{D, x0, y0}] ; returns {dir, truth}. templateMode: "hunter" (mover is in the frames the template is built from) or
-// "oracle" (template built from the mover-free frames, like wild_scan_run --self-test; no self-subtraction possible).
-export function makeField(dir, { objs, mag, seed = 7, templateMode = "hunter" }) {
+// objs: [{D, x0, y0}] ; returns {dir, truth}. templateMode: "loo" (production: per-night template from the OTHER nights,
+// mover in the frames), "hunter" (old recipe: one all-night template incl. the mover's own night) or "oracle" (template
+// from the mover-free frames, like wild_scan_run --self-test; no self-subtraction possible).
+export function makeField(dir, { objs, mag, seed = 7, templateMode = "loo" }) {
   fs.mkdirSync(dir, { recursive: true });
   const r = rng(seed);
   const truth = objs.map(({ D, x0, y0 }, k) => {
@@ -78,10 +80,15 @@ export function makeField(dir, { objs, mag, seed = 7, templateMode = "hunter" })
   const withMover = base.map((b, i) => { const a = Float32Array.from(b); truth.forEach((t) => addPsf(a, t.track[i].x, t.track[i].y, 10 ** (-0.4 * (mag - ZP)), FWHM / 2.3548)); return a; });
   const stack = perNightMedianStack(templateMode === "oracle" ? base : withMover);
   writeFITS(path.join(dir, "wild_stack_r.fits"), stack, { ...HDR, FILTER: "r", SURVEY: "SYN", MAGZERO: ZP });
+  const nightStack = new Map();
+  if (templateMode === "loo") for (const nk of new Set(MJDS.map((_, i) => nightOf(i)))) {
+    nightStack.set(nk, `wild_stack_r_xn${nk}.fits`);
+    writeFITS(path.join(dir, nightStack.get(nk)), perNightMedianStack(withMover, nk), { ...HDR, FILTER: "r", SURVEY: "SYN", MAGZERO: ZP });
+  }
   const warps = withMover.map((a, i) => {
     const file = `wild_warp_${String(i).padStart(2, "0")}_r.fits`;
     writeFITS(path.join(dir, file), a, { ...HDR, "MJD-OBS": MJDS[i], EXPTIME: 60, FILTER: "r", MAGZERO: ZP, FWHM });
-    return { index: i, filter: "r", mjd: MJDS[i], exptime: 60, file, fwhmPx: FWHM, depth5Sigma: 23.7 };
+    return { index: i, filter: "r", ...(nightStack.size ? { stack: nightStack.get(nightOf(i)) } : {}), mjd: MJDS[i], exptime: 60, file, fwhmPx: FWHM, depth5Sigma: 23.7 };
   });
   fs.writeFileSync(path.join(dir, "wild_manifest.json"), JSON.stringify({ survey: "SYN", depth5Sigma: 23.7, target: { ra: RA0, dec: DEC0, sizePx: N, sizeArcmin: 4 }, warps, stacks: { r: "wild_stack_r.fits" }, skybot: [] }));
   const sources = stars.map((s) => { const p = wcsPixelToSky(HDR, s.x, s.y); return { ra: p.ra, dec: p.dec, mag: s.m, src: "syn" }; });
@@ -111,8 +118,8 @@ if (MAIN && process.argv.includes("--report")) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "slowmover-"));
   const D4 = [480, 750, 850, 900];
   const cases = [];
-  for (const mag of [23.5, 24.0, 24.3, 25.0, 25.3]) for (const mode of ["hunter", "oracle"]) cases.push({ mag, mode, gates: "default" });
-  for (const mag of [24.3, 25.0, 25.3]) cases.push({ mag, mode: "hunter", gates: "B" });
+  for (const mag of [23.5, 24.0, 24.3, 25.0, 25.3]) for (const mode of ["loo", "hunter", "oracle"]) cases.push({ mag, mode, gates: "default" });
+  for (const mag of [24.3, 24.6, 25.0]) for (const mode of ["loo", "hunter"]) cases.push({ mag, mode, gates: "B" });
   const only = process.argv.find((a) => a.startsWith("--only="))?.slice(7); // e.g. --only=25:hunter:B
   if (only && !cases.some((c) => only === `${c.mag}:${c.mode}:${c.gates}`)) throw new Error("--only= matches no case");
   for (const c of cases) {
@@ -126,7 +133,7 @@ if (MAIN && process.argv.includes("--report")) {
   fs.rmSync(tmp, { recursive: true, force: true });
 } else if (MAIN) {
   // Regression check: 850 AU and 900 AU at r=24.0 (stack SNR ~ 15-18, far above the 6.4/6.8 gates) must be recovered
-  // with the production template recipe. --max-trials-c=400 limits Scan C to D >= ~655 AU (150 trials) to keep it fast.
+  // with the production (leave-own-night-out) template recipe. --max-trials-c=400 limits Scan C to D >= ~655 AU (150 trials) to keep it fast.
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "slowmover-"));
   try {
     const objs = [850, 900].map((D, i) => ({ D, x0: DEFAULT_START[i][0], y0: DEFAULT_START[i][1] }));

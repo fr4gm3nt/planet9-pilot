@@ -606,11 +606,13 @@ function calibrateAgainstGaia(data, nx, ny, ra0, dec0, mjd, gaiaStars) {
 }
 
 // Build per-night median static stack across >=3 distinct nights (100% matched CFHT PSF & filter!)
-function buildPerNightMedianStack(scaledFrames, nx, ny) {
+// excludeNight: leave that night out (template for its own frames: a mover never biases its own template).
+function buildPerNightMedianStack(scaledFrames, nx, ny, excludeNight = null) {
   const obsNight = (mjd) => Math.floor(mjd - 0.72);
   const byNight = new Map();
   for (const f of scaledFrames) {
     const nk = obsNight(f.exp.mjd);
+    if (nk === excludeNight) continue;
     if (!byNight.has(nk)) byNight.set(nk, []);
     byNight.get(nk).push(f.scaled);
   }
@@ -936,11 +938,23 @@ async function main() {
     }
     if (!staticStack) staticStack = buildPerNightMedianStack(cleanFrames, SIZE_PX, SIZE_PX);
     const stackFile = `wild_stack_${BAND}.fits`;
-    writeFITS(path.join(tDir, stackFile), SIZE_PX, SIZE_PX, staticStack, {
+    const stackHdr = {
       CTYPE1: "RA---TAN", CTYPE2: "DEC--TAN", CRVAL1: t.ra, CRVAL2: t.dec,
       CRPIX1: SIZE_PX / 2 + 0.5, CRPIX2: SIZE_PX / 2 + 0.5, CDELT1: -0.25 / 3600, CDELT2: 0.25 / 3600, PC001001: 1.0, PC002002: 1.0,
       FILTER: BAND, SURVEY: stackSurvey, MAGZERO: 30.0,
-    });
+    };
+    writeFITS(path.join(tDir, stackFile), SIZE_PX, SIZE_PX, staticStack, stackHdr);
+    // Leave-own-night-out templates: in the all-night median a mover's own night pushes the median up (it picks the
+    // larger of the two empty-sky values), costing ~25% SNR (~0.3 mag, test_slow_mover.mjs). >=3 nights needed so the
+    // remaining nights still give >=2 values per pixel. ponytail: rebuilds night medians per night (~3x stack time).
+    const nightStack = new Map();
+    if (stackSurvey === "CFHT-SELF-MEDIAN" && cleanNights >= 3) {
+      for (const nk of new Set(cleanFrames.map((f) => obsNight(f.exp.mjd)))) {
+        const file = `wild_stack_${BAND}_xn${nk}.fits`;
+        writeFITS(path.join(tDir, file), SIZE_PX, SIZE_PX, buildPerNightMedianStack(cleanFrames, SIZE_PX, SIZE_PX, nk), { ...stackHdr, SURVEY: `${stackSurvey}-XNIGHT` });
+        nightStack.set(nk, file);
+      }
+    }
 
     const warpsMeta = [];
     for (let k = 0; k < cleanFrames.length; k++) {
@@ -951,7 +965,7 @@ async function main() {
         CRPIX1: SIZE_PX / 2 + 0.5, CRPIX2: SIZE_PX / 2 + 0.5, CDELT1: -0.25 / 3600, CDELT2: 0.25 / 3600, PC001001: 1.0, PC002002: 1.0,
         "MJD-OBS": f.exp.mjd, EXPTIME: f.exp.exptime, FILTER: BAND, MAGZERO: 30.0, FWHM: f.cal.fwhmPx,
       });
-      warpsMeta.push({ index: k, filter: BAND, mjd: f.exp.mjd, exptime: f.exp.exptime, file: fname, bytes, obsId: f.exp.obsId, zpRaw: f.cal.zp, fwhmPx: f.cal.fwhmPx, depth5Sigma: f.cal.depth5Sigma });
+      warpsMeta.push({ index: k, filter: BAND, ...(nightStack.size ? { stack: nightStack.get(obsNight(f.exp.mjd)) } : {}), mjd: f.exp.mjd, exptime: f.exp.exptime, file: fname, bytes, obsId: f.exp.obsId, zpRaw: f.cal.zp, fwhmPx: f.cal.fwhmPx, depth5Sigma: f.cal.depth5Sigma });
     }
 
     const medAstrom = cleanFrames.map((f) => f.cal.medianAstromErrArcsec).sort((a, b) => a - b)[cleanFrames.length >> 1];

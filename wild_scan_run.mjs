@@ -1076,7 +1076,7 @@ function main() {
   const depth5Sigma = manifest.depth5Sigma ?? null;
   for (const rec of manifest.warps || []) {
     const wf = readFITS(path.join(DATA_DIR, rec.file));
-    const st = stacksByFilter[rec.filter];
+    const st = rec.stack ? readFITS(path.join(DATA_DIR, rec.stack)) : stacksByFilter[rec.filter]; // per-warp template (leave-own-night-out) if given
     if (!st) {
       console.log(`   Skipping warp ${rec.index} (${rec.file}) — no ${rec.filter}-band stack in manifest`);
       continue;
