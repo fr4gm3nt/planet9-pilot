@@ -332,6 +332,7 @@ async function queryCadcCFHT(ra, dec, band) {
     WHERE obs_collection='CFHT' AND instrument_name='MegaPrime' AND calib_level>=2
       AND dataproduct_type='image' AND t_exptime>=${MIN_EXPTIME}
       AND CONTAINS(POINT('ICRS', ${ra}, ${dec}), s_region)=1 -- footprint covers the field centre (pointing centres may be ~0.5 deg away)
+      AND t_min>=${(minMjd - 1).toFixed(3)} AND t_min<=${maxMjd.toFixed(3)} -- date window server-side, so TOP 500 cannot cut off the requested epoch
     ORDER BY t_min ASC
   `;
   const params = new URLSearchParams({ REQUEST: "doQuery", LANG: "ADQL", FORMAT: "csv", QUERY: adql });
