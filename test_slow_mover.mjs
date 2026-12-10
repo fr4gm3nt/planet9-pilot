@@ -9,7 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { predictSkyPosition, wcsSkyToPixel, wcsPixelToSky } from "./wild_scan_run.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -106,12 +106,13 @@ export function recovery(truth, cands) {
 
 const GATES_B = ["--gate-night2=1.5", "--gate-night3=1.0", "--coarse-thresh-c=5.6", "--min-loo-c=5.8"];
 
-if (process.argv.includes("--report")) {
+const MAIN = import.meta.url === (process.argv[1] && pathToFileURL(process.argv[1]).href); // importable without running the checks
+if (MAIN && process.argv.includes("--report")) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "slowmover-"));
   const D4 = [480, 750, 850, 900];
   const cases = [];
   for (const mag of [23.5, 24.0, 24.3, 25.0, 25.3]) for (const mode of ["hunter", "oracle"]) cases.push({ mag, mode, gates: "default" });
-  for (const mag of [25.0, 25.3]) cases.push({ mag, mode: "hunter", gates: "B" });
+  for (const mag of [24.3, 25.0, 25.3]) cases.push({ mag, mode: "hunter", gates: "B" });
   const only = process.argv.find((a) => a.startsWith("--only="))?.slice(7); // e.g. --only=25:hunter:B
   if (only && !cases.some((c) => only === `${c.mag}:${c.mode}:${c.gates}`)) throw new Error("--only= matches no case");
   for (const c of cases) {
@@ -123,7 +124,7 @@ if (process.argv.includes("--report")) {
     for (const r of res) console.log(`   D=${r.D} AU arc=${r.arcArcsec}" -> ${r.recovered ? `YES recD=${r.recD} SNR=${r.snr} LOO=${r.loo}` : "no"}`);
   }
   fs.rmSync(tmp, { recursive: true, force: true });
-} else {
+} else if (MAIN) {
   // Regression check: 850 AU and 900 AU at r=24.0 (stack SNR ~ 15-18, far above the 6.4/6.8 gates) must be recovered
   // with the production template recipe. --max-trials-c=400 limits Scan C to D >= ~655 AU (150 trials) to keep it fast.
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "slowmover-"));
