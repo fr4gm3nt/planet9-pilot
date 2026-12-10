@@ -5,7 +5,11 @@
 //  - Exact Universal-Variable Keplerian Drift (Lagrange f, g, fdot, gdot via Stumpff c2, c3)
 //  - Exact 4-Giant-Planet (J, S, U, N) Quadrupole J2 Potential (S2 = sum m_j a_j^2 = 0.11472 AU^2)
 //  - Full 3D Direct + Indirect Heliocentric Gravitational Perturbation from Planet 9 / Nox
-//  - Automatic Hybrid RK4 Sub-Stepping on Close Encounters (d < 35 AU from Planet 9)
+//  - Automatic Hybrid RK4 Sub-Stepping on Close Encounters (predicted closest approach < 40 AU from Planet 9 during the step)
+//  - Frame: BARYCENTRIC, INVARIABLE-PLANE coordinates (z = invariable pole; the J2 axis of the averaged giant-planet ring).
+//    MPC heliocentric ecliptic osculating elements -> heliocentric state (mu = Sun) -> + Sun's barycentric offset
+//    from the four giants at the MPC epoch -> rotated into the invariable frame. Reported elements are rotated back
+//    to the J2000 ecliptic.
 //  - Real 2026 MPC Distant.txt orbital elements for 8 flagship ultra-detached ETNOs:
 //      Sedna, 2012 VP113, Leleakuhonua, 2023 KQ14 ("Ammonite"), 2021 RR205, 2017 OF201, 2013 SY99, Alicanto
 //
@@ -38,6 +42,92 @@ const M_GIANTS = GIANTS.reduce((s, g) => s + g.m, 0);
 const MU_IN = MU_SUN * (1 + M_GIANTS); // Central mass Sun + 4 giants
 const S2_GIANTS = GIANTS.reduce((s, g) => s + g.m * g.a * g.a, 0); // 0.11472 AU^2
 const J2_COEFF = 0.75 * MU_SUN * S2_GIANTS; // 3/4 * mu_sun * S2
+
+// ======================== REFERENCE PLANE ========================
+// Invariable plane w.r.t. the J2000 ecliptic (Souami & Souchay 2012): node 107.582 deg, inclination 1.578 deg.
+export const INV_OMEGA_DEG = 107.582;
+export const INV_INC_DEG = 1.578;
+const cIO = Math.cos(INV_OMEGA_DEG * DEG), sIO = Math.sin(INV_OMEGA_DEG * DEG);
+const cII = Math.cos(INV_INC_DEG * DEG), sII = Math.sin(INV_INC_DEG * DEG);
+// Ecliptic -> invariable frame: R = Rx(i_inv) Rz(Omega_inv) (x = invariable ascending node, z = invariable pole)
+export function eclToInv([x, y, z]) {
+  const x1 = cIO * x + sIO * y, y1 = -sIO * x + cIO * y;
+  return [x1, cII * y1 + sII * z, -sII * y1 + cII * z];
+}
+export function invToEcl([x, y, z]) {
+  const y1 = cII * y - sII * z, z1 = sII * y + cII * z;
+  return [cIO * x - sIO * y1, sIO * x + cIO * y1, z1];
+}
+function rotState(s6, fn) {
+  return [...fn([s6[0], s6[1], s6[2]]), ...fn([s6[3], s6[4], s6[5]])];
+}
+
+// Ecliptic (lon, lat) of the point with argument of latitude u on an orbit (inc, Omega), from its 3D unit vector.
+// lat = asin(sin i sin u) exactly; lon is the true ecliptic longitude (NOT Omega + u).
+export function eclLatLonFromElements(incDeg, OmDeg, uDeg) {
+  const i = incDeg * DEG, O = OmDeg * DEG, u = uDeg * DEG;
+  const x = Math.cos(O) * Math.cos(u) - Math.sin(O) * Math.sin(u) * Math.cos(i);
+  const y = Math.sin(O) * Math.cos(u) + Math.cos(O) * Math.sin(u) * Math.cos(i);
+  const z = Math.sin(u) * Math.sin(i);
+  return { lon: ((Math.atan2(y, x) * RAD) % 360 + 360) % 360, lat: Math.asin(Math.max(-1, Math.min(1, z))) * RAD };
+}
+
+// Pole-warp metric robust to particle deaths: compare the tilt (w.r.t. the frame z-axis = invariable pole) of the
+// mean unit pole of the SURVIVING subset at the end with the tilt of the mean initial pole of the SAME subset.
+// Tilt (not the full vector) is used so the common J2 nodal precession about z does not register as warp.
+export function poleWarpDeg(initPoles, finalPoles, alive) {
+  const a = [0, 0, 0], b = [0, 0, 0];
+  let n = 0;
+  for (let k = 0; k < initPoles.length; k++) {
+    if (!alive[k]) continue;
+    for (let j = 0; j < 3; j++) { a[j] += initPoles[k][j]; b[j] += finalPoles[k][j]; }
+    n++;
+  }
+  if (n === 0) return { warpDeg: 0, tiltInitDeg: 0, tiltFinalDeg: 0, nodeFinalDeg: 0, n };
+  const tilt = (v) => Math.acos(Math.max(-1, Math.min(1, v[2] / Math.hypot(v[0], v[1], v[2])))) * RAD;
+  const tI = tilt(a), tF = tilt(b);
+  return { warpDeg: Math.abs(tF - tI), tiltInitDeg: tI, tiltFinalDeg: tF, nodeFinalDeg: ((Math.atan2(b[0], -b[1]) * RAD) % 360 + 360) % 360, n };
+}
+
+function unitPole(st, off) {
+  const x = st[off], y = st[off + 1], z = st[off + 2], vx = st[off + 3], vy = st[off + 4], vz = st[off + 5];
+  const hx = y * vz - z * vy, hy = z * vx - x * vz, hz = x * vy - y * vx;
+  const h = Math.hypot(hx, hy, hz);
+  return [hx / h, hy / h, hz / h];
+}
+
+// Energy of the integrated Hamiltonian for a body around the central mass mu with the giant-ring J2 term:
+// E = v^2/2 - mu/r + Phi_J2,  Phi_J2 = (J2_COEFF/3) r^-3 (3 z^2/r^2 - 1)  (z along the invariable pole).
+// Conserved exactly by the dynamics when m_P9 = 0; with P9 present it is NOT conserved (time-dependent forcing).
+function energyKJ2(st, off, mu) {
+  const x = st[off], y = st[off + 1], z = st[off + 2];
+  const r2 = x * x + y * y + z * z, r = Math.sqrt(r2);
+  const v2 = st[off + 3] ** 2 + st[off + 4] ** 2 + st[off + 5] ** 2;
+  return 0.5 * v2 - mu / r + (J2_COEFF / 3) / (r2 * r) * (3 * z * z / r2 - 1);
+}
+
+// Sun's barycentric state (J2000 ecliptic, AU, AU/yr) from the four giants at decimal year `yr`.
+// ponytail: circular, coplanar giant orbits with J2000 mean longitudes — mm-level accuracy is not needed for a ~0.01 AU offset.
+const GIANT_L0_DEG = [34.396, 49.954, 313.238, 304.880];
+function sunBarycentricState(yr) {
+  const s = [0, 0, 0, 0, 0, 0];
+  GIANTS.forEach((g, j) => {
+    const n = (2 * Math.PI) / Math.pow(g.a, 1.5);
+    const L = GIANT_L0_DEG[j] * DEG + n * (yr - 2000.0);
+    const f = -g.m / (1 + M_GIANTS);
+    s[0] += f * g.a * Math.cos(L); s[1] += f * g.a * Math.sin(L);
+    s[3] += f * -g.a * n * Math.sin(L); s[4] += f * g.a * n * Math.cos(L);
+  });
+  return s;
+}
+
+// MPC packed epoch (e.g. "K24AH") -> decimal year
+function unpackMpcEpoch(p) {
+  const dig = (c) => (/[0-9]/.test(c) ? +c : c.charCodeAt(0) - 55); // A=10 ... V=31
+  const yr = (p.charCodeAt(0) - 55) * 100 + +p.slice(1, 3); // I=18, J=19, K=20
+  const doy = (Date.UTC(yr, dig(p[3]) - 1, dig(p[4])) - Date.UTC(yr, 0, 1)) / 86400000;
+  return yr + doy / 365.25;
+}
 
 // ======================== ORBITAL ELEMENT CONVERSIONS ========================
 function solveKeplerE(M, e) {
@@ -262,7 +352,7 @@ function rk4CloseStep(st, off, p9Start, mu9, dtTotal, nSub) {
 }
 
 // ======================== SINGLE SIMULATION RUNNER ========================
-function runSimulation(job) {
+export function runSimulation(job) {
   const { id, p9Cfg, particles, tEndMyr, dtYr } = job;
   const nP = particles.length;
   const st = new Float64Array(nP * 6);
@@ -274,22 +364,26 @@ function runSimulation(job) {
   const deathMyr = new Float64Array(nP).fill(-1);
   const deathReason = new Array(nP).fill("SURVIVED");
   const initE = new Float64Array(nP);
+  const initPole = [];
 
   for (let i = 0; i < nP; i++) {
-    const p = particles[i];
-    const s = elementsToState(p.a, p.e, p.inc, p.Om, p.om, p.M, MU_IN);
+    const s = particles[i].state0; // barycentric, invariable frame (built in main thread)
     st.set(s, i * 6);
-    minQ[i] = p.q; maxQ[i] = p.q;
-    minA[i] = p.a; maxA[i] = p.a;
     const el0 = stateToElements(s[0], s[1], s[2], s[3], s[4], s[5], MU_IN);
-    initE[i] = el0.eps;
+    minQ[i] = el0.q; maxQ[i] = el0.q;
+    minA[i] = el0.a; maxA[i] = el0.a;
+    initE[i] = energyKJ2(st, i * 6, MU_IN);
+    initPole.push(unitPole(st, i * 6));
   }
 
   const mu9 = p9Cfg.mEarth > 0 ? MU_SUN * p9Cfg.mEarth * M_EARTH_IN_MSUN : 0;
   const p9 = new Float64Array(6);
+  let p9E0 = 0;
   if (mu9 > 0) {
+    // P9 elements are given w.r.t. the J2000 ecliptic -> rotate into the invariable integration frame
     const om9 = ((p9Cfg.varpi - p9Cfg.Om) % 360 + 360) % 360;
-    p9.set(elementsToState(p9Cfg.a, p9Cfg.e, p9Cfg.inc, p9Cfg.Om, om9, p9Cfg.M, MU_IN + mu9));
+    p9.set(rotState(elementsToState(p9Cfg.a, p9Cfg.e, p9Cfg.inc, p9Cfg.Om, om9, p9Cfg.M, MU_IN + mu9), eclToInv));
+    p9E0 = energyKJ2(p9, 0, MU_IN + mu9);
   }
 
   const totalSteps = Math.round((tEndMyr * 1e6) / dtYr);
@@ -310,9 +404,15 @@ function runSimulation(job) {
       didClose[i] = 0;
       const off = i * 6;
       if (mu9 > 0) {
+        // Minimum separation along the step: closest approach of the linearised relative motion over [0, dt]
+        // (cheap; catches fast flybys that start and end > 40 AU apart).
         const dx = st[off] - p9Start[0], dy = st[off + 1] - p9Start[1], dz = st[off + 2] - p9Start[2];
-        const d2 = dx * dx + dy * dy + dz * dz;
-        if (d2 < 1600) { // d < 40 AU
+        const dvx = st[off + 3] - p9Start[3], dvy = st[off + 4] - p9Start[4], dvz = st[off + 5] - p9Start[5];
+        const dv2 = dvx * dvx + dvy * dvy + dvz * dvz;
+        const tc = dv2 > 0 ? Math.max(0, Math.min(dtYr, -(dx * dvx + dy * dvy + dz * dvz) / dv2)) : 0;
+        const ex = dx + dvx * tc, ey = dy + dvy * tc, ez = dz + dvz * tc;
+        const d2 = Math.min(dx * dx + dy * dy + dz * dz, ex * ex + ey * ey + ez * ez);
+        if (d2 < 1600) { // d_min < 40 AU
           didClose[i] = 1;
           closeEncounters++;
           const nSub = d2 < 64 ? 64 : 20;
@@ -360,13 +460,15 @@ function runSimulation(job) {
   let maxRelDE = 0;
   let realSurvived = 0, realTotal = 0;
   let of201Alive = false, kq14Alive = false, rr205Alive = false, sednaAlive = false;
-  let pxSum = 0, pySum = 0, nSynSurv = 0;
+  const synInit = [], synFinal = [], synAlive = [];
 
   for (let i = 0; i < nP; i++) {
     const p = particles[i];
     const off = i * 6;
-    const el = stateToElements(st[off], st[off + 1], st[off + 2], st[off + 3], st[off + 4], st[off + 5], MU_IN);
-    const relDE = Math.abs((el.eps - initE[i]) / initE[i]);
+    // Report elements w.r.t. the J2000 ecliptic (barycentric)
+    const sE = rotState(Array.from(st.subarray(off, off + 6)), invToEcl);
+    const el = stateToElements(sE[0], sE[1], sE[2], sE[3], sE[4], sE[5], MU_IN);
+    const relDE = Math.abs((energyKJ2(st, off, MU_IN) - initE[i]) / initE[i]);
     if (p.isReal && relDE > maxRelDE) maxRelDE = relDE;
     if (p.isReal) {
       realTotal++;
@@ -375,10 +477,10 @@ function runSimulation(job) {
       if (p.name === "2023 KQ14") kq14Alive = alive[i] === 1;
       if (p.name === "2021 RR205") rr205Alive = alive[i] === 1;
       if (p.name === "(90377) Sedna") sednaAlive = alive[i] === 1;
-    } else if (alive[i]) {
-      pxSum += el.px;
-      pySum += el.py;
-      nSynSurv++;
+    } else {
+      synInit.push(initPole[i]);
+      synFinal.push(unitPole(st, off));
+      synAlive.push(alive[i]);
     }
     if (p.isReal) {
       results.push({
@@ -398,9 +500,7 @@ function runSimulation(job) {
     }
   }
 
-  const synPoleR = nSynSurv > 0 ? Math.hypot(pxSum, pySum) / nSynSurv : 0;
-  const synPoleInc = Math.asin(Math.min(1, synPoleR)) * RAD;
-  const synPoleNode = nSynSurv > 0 ? (((Math.atan2(pxSum, -pySum) * RAD) % 360) + 360) % 360 : 0;
+  const warp = poleWarpDeg(synInit, synFinal, synAlive);
 
   return {
     id,
@@ -414,10 +514,14 @@ function runSimulation(job) {
     sednaAlive,
     allCoreSurvive: realSurvived === realTotal,
     closeEncounters,
+    // Relative change of E = v^2/2 - mu/r + Phi_J2 (real particles). A true conservation check only when energyConserved.
+    energyConserved: mu9 === 0,
     maxRelDE,
-    synSurvived: nSynSurv,
-    synPoleInc: +synPoleInc.toFixed(2),
-    synPoleNode: +synPoleNode.toFixed(1),
+    p9RelDE: mu9 > 0 ? Math.abs((energyKJ2(p9, 0, MU_IN + mu9) - p9E0) / p9E0) : 0, // P9 itself: Kepler+J2, conserved
+    synSurvived: warp.n,
+    synPoleWarp: +warp.warpDeg.toFixed(2), // deg, tilt change of survivors' mean pole w.r.t. the invariable pole
+    synPoleTiltFinal: +warp.tiltFinalDeg.toFixed(2),
+    synPoleNode: +warp.nodeFinalDeg.toFixed(1), // node of the survivors' mean pole in the invariable frame
     particles: results,
   };
 }
@@ -458,19 +562,26 @@ function loadRealETNOs() {
     const inc = parseFloat(line.slice(59, 68));
     const e = parseFloat(line.slice(70, 79));
     const a = parseFloat(line.slice(92, 103));
-    found.push({ name, a, e, q: a * (1 - e), inc, Om, om, M, isReal: true });
+    const epochYr = unpackMpcEpoch(line.slice(20, 25));
+    // Heliocentric ecliptic osculating state (mu = Sun) -> barycentric (+ Sun's offset at the epoch) -> invariable frame
+    const helio = elementsToState(a, e, inc, Om, om, M, MU_SUN);
+    const sun = sunBarycentricState(epochYr);
+    const state0 = rotState(helio.map((v, k) => v + sun[k]), eclToInv);
+    found.push({ name, a, e, q: a * (1 - e), inc, Om, om, M, epochYr, state0, isReal: true });
   }
   return found;
 }
 
-// Add 12 synthetic isotropic detached test particles (a=350, q=55, i=12 deg) to measure induced 3D pole warp!
+// 12 synthetic detached test particles (a=350, q=55, i=12 deg w.r.t. the INVARIABLE plane, nodes 30 deg apart) —
+// a uniform-node ring (NOT isotropic) whose mean pole starts on the invariable pole; used to measure induced pole warp.
 function buildSyntheticRing() {
   const syn = [];
   for (let k = 0; k < 12; k++) {
     const Om = k * 30;
     const om = (k * 97) % 360;
     const a = 350, q = 55, e = 1 - q / a;
-    syn.push({ name: `SYN_${k}`, a, e, q, inc: 12.0, Om, om, M: (k * 53) % 360, isReal: false });
+    const M = (k * 53) % 360;
+    syn.push({ name: `SYN_${k}`, a, e, q, inc: 12.0, Om, om, M, state0: elementsToState(a, e, 12.0, Om, om, M, MU_IN), isReal: false });
   }
   return syn;
 }
@@ -590,7 +701,7 @@ async function main() {
   }
 
   const allJobs = [...benchJobs, ...aeJobs, ...vpJobs, ...miJobs];
-  console.log(`\nLaunching ${allJobs.length} full 100-Myr 3D symplectic N-body simulations (${(allJobs.length * 100 / 1000).toFixed(1)} Gyr total integration time!)...`);
+  console.log(`\nLaunching ${allJobs.length} runs × 100 Myr (cumulative ${(allJobs.length * 100 / 1000).toFixed(1)} Gyr particle-time; each run spans 100 Myr)...`);
   const allRes = await runPool(allJobs, nWorkers);
   const byId = new Map(allRes.map((r) => [r.id, r]));
   console.log(`Completed all ${allRes.length} simulations in ${((Date.now() - t0) / 1000).toFixed(1)}s!\n`);
@@ -598,7 +709,7 @@ async function main() {
   // ---- REPORT PHASE 1: NULL + BENCHMARKS ----
   const nullR = byId.get("NULL_NO_P9");
   console.log(`=== 1. NULL CONTROL (m_P9 = 0, 100 Myr, Pure Giant-Planet J2) ===`);
-  console.log(`  Survived: ${nullR.realSurvived}/${nullR.realTotal} | Max |ΔE/E| = ${nullR.maxRelDE.toExponential(2)} | Syn Pole = ${nullR.synPoleInc}°`);
+  console.log(`  Survived: ${nullR.realSurvived}/${nullR.realTotal} | Max |ΔE/E| (Kepler+J2 Hamiltonian, conserved) = ${nullR.maxRelDE.toExponential(2)} | Syn pole warp = ${nullR.synPoleWarp}°`);
   for (const p of nullR.particles) {
     const dVp = (((p.varpiEnd - p.varpi0 + 540) % 360) - 180).toFixed(1);
     console.log(`    ${p.name.padEnd(22)} a: ${p.a0} -> ${p.aEnd} | q: ${p.q0} -> ${p.qEnd} (min ${p.qMin}) | Δϖ=${dVp}° | ${p.reason}`);
@@ -608,7 +719,7 @@ async function main() {
   for (const b of benchJobs.slice(1)) {
     const r = byId.get(b.id);
     const dead = r.particles.filter((p) => !p.alive).map((p) => `${p.name}(${p.reason}@${p.deathMyr}Myr)`).join(", ") || "NONE";
-    console.log(`  ${b.id.padEnd(24)} Surv=${r.realSurvived}/${r.realTotal} | OF201=${r.of201Alive ? "OK" : "DEAD"} KQ14=${r.kq14Alive ? "OK" : "DEAD"} RR205=${r.rr205Alive ? "OK" : "DEAD"} | SynPole=${r.synPoleInc.toFixed(1)}°(Ω=${r.synPoleNode.toFixed(0)}°) | Dead: ${dead}`);
+    console.log(`  ${b.id.padEnd(24)} Surv=${r.realSurvived}/${r.realTotal} | OF201=${r.of201Alive ? "OK" : "DEAD"} KQ14=${r.kq14Alive ? "OK" : "DEAD"} RR205=${r.rr205Alive ? "OK" : "DEAD"} | PoleWarp=${r.synPoleWarp.toFixed(1)}° | P9 |ΔE/E|=${r.p9RelDE.toExponential(1)} | Dead: ${dead}`);
   }
 
   // ---- REPORT PHASE 2: (a_P9, e_P9) GRID SUMMARY ----
@@ -623,18 +734,18 @@ async function main() {
       const ofSurv = (r1.of201Alive ? 0.5 : 0) + (r2.of201Alive ? 0.5 : 0);
       const kqSurv = (r1.kq14Alive ? 0.5 : 0) + (r2.kq14Alive ? 0.5 : 0);
       const rrSurv = (r1.rr205Alive ? 0.5 : 0) + (r2.rr205Alive ? 0.5 : 0);
-      const poleInc = 0.5 * (r1.synPoleInc + r2.synPoleInc);
+      const poleWarp = 0.5 * (r1.synPoleWarp + r2.synPoleWarp);
       const qP9 = a * (1 - e), QP9 = a * (1 + e);
-      // Approximate V-band magnitude of 5 M_earth ice giant (R~2.8 R_earth, albedo~0.4) at aphelion Q_P9:
+      // ASSUMPTION (not computed from data): H_V = -6.28 for R = 2.8 R_earth, p_V = 0.45. Approximate V-band magnitude of 5 M_earth ice giant (R~2.8 R_earth, albedo~0.4) at aphelion Q_P9:
       // H_V ~ -2.5 log10(0.4 * (2.8 * 4.263e-5)^2) ~ 15.8 -> V ~ 15.8 + 5 log10(Q_P9^2 / 100? Exact: V = H + 5 log10(r * Delta), H ≈ 10.6 for R=2.8 R_earth, p=0.45!)
       // Wait: exact H_V formula: D_km = 1329 / sqrt(p_v) * 10^(-0.2 H_V) -> for R=2.8 R_earth => D = 35,678 km, p_v = 0.45 => H_V = -5 log10(35678 * sqrt(0.45) / 1329) = -5 log10(18.0) = -6.28!
       // Wait: check Uranus: D=50,724 km, p_v=0.51, H_V = -7.19! At 19.2 AU, V = -7.19 + 10 log10(19.2) = 5.64! YES!!
       // So for 5 M_earth (R=2.8 R_earth, D=35,700 km, p_v=0.45): H_V = -6.28; V(r) = -6.28 + 10 * log10(r)!
       const vAph = -6.28 + 10 * Math.log10(QP9);
       const vMean = -6.28 + 10 * Math.log10(a);
-      const cell = { a, e, qP9: +qP9.toFixed(0), QP9: +QP9.toFixed(0), vMean: +vMean.toFixed(1), vAph: +vAph.toFixed(1), survFrac: +survFrac.toFixed(3), ofSurv, kqSurv, rrSurv, poleInc: +poleInc.toFixed(1), runs: [r1, r2] };
+      const cell = { a, e, qP9: +qP9.toFixed(0), QP9: +QP9.toFixed(0), vMean: +vMean.toFixed(1), vAph: +vAph.toFixed(1), survFrac: +survFrac.toFixed(3), ofSurv, kqSurv, rrSurv, poleWarp: +poleWarp.toFixed(1), runs: [r1, r2] };
       aeGrid.push(cell);
-      rowStr.push(`e=${e.toFixed(2)}: ${(survFrac * 100).toFixed(0).padStart(3)}%(OF:${ofSurv},KQ:${kqSurv},p:${poleInc.toFixed(1)}°)`);
+      rowStr.push(`e=${e.toFixed(2)}: ${(survFrac * 100).toFixed(0).padStart(3)}%(OF:${ofSurv},KQ:${kqSurv},w:${poleWarp.toFixed(1)}°)`);
     }
     console.log(`  a=${String(a).padStart(3)} AU | ${rowStr.join(" | ")}`);
   }
@@ -644,11 +755,13 @@ async function main() {
   const vpGrid = [];
   for (const varpi of vpVals) {
     const items = vpAVals.map((a) => byId.get(`VP_a${a}_vp${varpi}`));
-    const str = items.map((r) => `a${r.p9Cfg.a}:${r.realSurvived}/${r.realTotal}(OF:${r.of201Alive ? "✓" : "✗"},KQ:${r.kq14Alive ? "✓" : "✗"},p:${r.synPoleInc.toFixed(1)}°)`).join("  ");
-    const aphLon = (varpi + 180) % 360;
-    const aphEq = eclToEq(aphLon, Math.asin(Math.sin(16 * DEG) * Math.sin((aphLon - 97) * DEG)) * RAD);
-    console.log(`  ϖ_P9=${String(varpi).padStart(3)}° (Aph λ=${String(aphLon).padStart(3)}° RA=${aphEq.ra.toFixed(0).padStart(3)}° Dec=${aphEq.dec.toFixed(0).padStart(3)}°) | ${str}`);
-    for (const r of items) vpGrid.push({ a: r.p9Cfg.a, varpi, aphLon, aphRa: +aphEq.ra.toFixed(1), aphDec: +aphEq.dec.toFixed(1), surv: r.realSurvived, total: r.realTotal, of201: r.of201Alive, kq14: r.kq14Alive, rr205: r.rr205Alive, synPoleInc: r.synPoleInc });
+    const str = items.map((r) => `a${r.p9Cfg.a}:${r.realSurvived}/${r.realTotal}(OF:${r.of201Alive ? "✓" : "✗"},KQ:${r.kq14Alive ? "✓" : "✗"},w:${r.synPoleWarp.toFixed(1)}°)`).join("  ");
+    // Aphelion direction: argument of latitude u = omega + 180 deg (f = 180), omega = varpi - Omega
+    const aph = eclLatLonFromElements(16, 97, varpi - 97 + 180);
+    const aphLon = +aph.lon.toFixed(1);
+    const aphEq = eclToEq(aph.lon, aph.lat);
+    console.log(`  ϖ_P9=${String(varpi).padStart(3)}° (Aph λ=${aph.lon.toFixed(0).padStart(3)}° β=${aph.lat.toFixed(1)}° RA=${aphEq.ra.toFixed(0).padStart(3)}° Dec=${aphEq.dec.toFixed(0).padStart(3)}°) | ${str}`);
+    for (const r of items) vpGrid.push({ a: r.p9Cfg.a, varpi, aphLon, aphLat: +aph.lat.toFixed(1), aphRa: +aphEq.ra.toFixed(1), aphDec: +aphEq.dec.toFixed(1), surv: r.realSurvived, total: r.realTotal, of201: r.of201Alive, kq14: r.kq14Alive, rr205: r.rr205Alive, synPoleWarp: r.synPoleWarp });
   }
 
   // ---- REPORT PHASE 4: MASS & INCLINATION ----
@@ -656,23 +769,23 @@ async function main() {
   const miGrid = [];
   for (const mEarth of [2.0, 3.5, 5.0, 7.0, 10.0]) {
     const items = [10, 16, 24].map((inc) => byId.get(`MI_m${mEarth}_i${inc}`));
-    const str = items.map((r) => `i=${r.p9Cfg.inc}°:${r.realSurvived}/${r.realTotal}(OF:${r.of201Alive ? "✓" : "✗"},KQ:${r.kq14Alive ? "✓" : "✗"},p:${r.synPoleInc.toFixed(1)}°)`).join("  ");
+    const str = items.map((r) => `i=${r.p9Cfg.inc}°:${r.realSurvived}/${r.realTotal}(OF:${r.of201Alive ? "✓" : "✗"},KQ:${r.kq14Alive ? "✓" : "✗"},w:${r.synPoleWarp.toFixed(1)}°)`).join("  ");
     console.log(`  m=${mEarth.toFixed(1).padStart(4)} M⊕ | ${str}`);
-    for (const r of items) miGrid.push({ mEarth, inc: r.p9Cfg.inc, surv: r.realSurvived, total: r.realTotal, of201: r.of201Alive, kq14: r.kq14Alive, synPoleInc: r.synPoleInc });
+    for (const r of items) miGrid.push({ mEarth, inc: r.p9Cfg.inc, surv: r.realSurvived, total: r.realTotal, of201: r.of201Alive, kq14: r.kq14Alive, synPoleWarp: r.synPoleWarp });
   }
 
   // ---- IDENTIFY THE "GOLDILOCKS SURVIVAL + POLE-WARP" CORRIDOR ----
-  // Criteria: (1) >= 87.5% real ETNO survival (7/8 or 8/8, INCLUDING 2017 OF201 & 2023 KQ14!), AND (2) generates a real pole warp >= 3.5 deg!
-  const goldilocksAE = aeGrid.filter((c) => c.survFrac >= 0.875 && c.ofSurv >= 0.5 && c.kqSurv >= 0.5 && c.poleInc >= 3.0);
-  const goldilocksVP = vpGrid.filter((c) => c.surv >= 7 && c.of201 && c.kq14 && c.synPoleInc >= 3.0);
+  // Criteria: (1) >= 87.5% real ETNO survival (incl. 2017 OF201 & 2023 KQ14), AND (2) pole warp of the synthetic ring >= 3 deg
+  const goldilocksAE = aeGrid.filter((c) => c.survFrac >= 0.875 && c.ofSurv >= 0.5 && c.kqSurv >= 0.5 && c.poleWarp >= 3.0);
+  const goldilocksVP = vpGrid.filter((c) => c.surv >= 0.875 * c.total && c.of201 && c.kq14 && c.synPoleWarp >= 3.0);
   console.log(`\n=== 6. GOLDILOCKS CORRIDOR (Survives 2017 OF201 + 2023 KQ14 + Sednoids AND induces >=3° Pole Warp) ===`);
   console.log(`  (a,e) cells passing: ${goldilocksAE.length} / ${aeGrid.length}`);
   for (const c of goldilocksAE) {
-    console.log(`    ★ a=${c.a} AU, e=${c.e} (q=${c.qP9}, Q=${c.QP9} AU) | Surv=${(c.survFrac * 100).toFixed(0)}% | OF201=${c.ofSurv * 100}% KQ14=${c.kqSurv * 100}% | PoleWarp=${c.poleInc}° | V_mean=${c.vMean} / V_aph=${c.vAph} mag`);
+    console.log(`    ★ a=${c.a} AU, e=${c.e} (q=${c.qP9}, Q=${c.QP9} AU) | Surv=${(c.survFrac * 100).toFixed(0)}% | OF201=${c.ofSurv * 100}% KQ14=${c.kqSurv * 100}% | PoleWarp=${c.poleWarp}° | V_mean=${c.vMean} / V_aph=${c.vAph} mag (assumed H_V)`);
   }
   console.log(`  (a,ϖ) orientations passing: ${goldilocksVP.length} / ${vpGrid.length}`);
   for (const c of goldilocksVP.slice(0, 12)) {
-    console.log(`    ★ a=${c.a} AU, ϖ_P9=${c.varpi}° -> Aphelion λ=${c.aphLon}° (RA=${c.aphRa}°, Dec=${c.aphDec}°) | Surv=${c.surv}/${c.total} | PoleWarp=${c.synPoleInc}°`);
+    console.log(`    ★ a=${c.a} AU, ϖ_P9=${c.varpi}° -> Aphelion λ=${c.aphLon}° (RA=${c.aphRa}°, Dec=${c.aphDec}°) | Surv=${c.surv}/${c.total} | PoleWarp=${c.synPoleWarp}°`);
   }
 
   // Save JSON
@@ -680,6 +793,8 @@ async function main() {
     generatedAt: new Date().toISOString(),
     runtimeSec: +((Date.now() - t0) / 1000).toFixed(1),
     nSimulations: allRes.length,
+    integrationNote: `${allRes.length} runs × 100 Myr (cumulative ${(allRes.length * 100 / 1000).toFixed(1)} Gyr particle-time; each run spans 100 Myr)`,
+    frame: "barycentric; integrated in the invariable plane (Omega=107.582, i=1.578 deg w.r.t. J2000 ecliptic); reported elements J2000 ecliptic",
     realETNOs: realETNOs.map((p) => ({ name: p.name, a: +p.a.toFixed(1), q: +p.q.toFixed(1), inc: +p.inc.toFixed(1), Om: +p.Om.toFixed(1), varpi: +(((p.Om + p.om) % 360 + 360) % 360).toFixed(1) })),
     nullControl: nullR,
     benchmarks: benchJobs.slice(1).map((b) => byId.get(b.id)),
@@ -695,14 +810,14 @@ async function main() {
   // ==================== GENERATE 4-PANEL SVG REPORT ====================
   const W = 1360, H = 900;
   let svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="background:#090f1d;font-family:Segoe UI,Arial,sans-serif">`;
-  svg += `<text x="${W / 2}" y="34" text-anchor="middle" fill="#f8fafc" font-size="21" font-weight="bold">NOX / PLANET 9 — 3D SYMPLECTIC N-BODY STABILITY CONSTRAINTS (${allRes.length} × 100 Myr)</text>`;
+  svg += `<text x="${W / 2}" y="34" text-anchor="middle" fill="#f8fafc" font-size="21" font-weight="bold">NOX / PLANET 9 — 3D SYMPLECTIC N-BODY STABILITY CONSTRAINTS (${allRes.length} runs × 100 Myr each)</text>`;
   svg += `<text x="${W / 2}" y="56" text-anchor="middle" fill="#38bdf8" font-size="13">Testing Survival of Real 2026 MPC Sednoids + 2017 OF201 + 2023 KQ14 &amp; Induced 3D Pole Warp (Wisdom-Holman + Exact J2 + RK4)</text>`;
 
   // ---- PANEL 1 (TOP LEFT): 2D (a_P9, e_P9) SURVIVAL HEATMAP ----
   const p1x = 22, p1y = 74, p1w = 648, p1h = 382;
   svg += `<rect x="${p1x}" y="${p1y}" width="${p1w}" height="${p1h}" rx="12" fill="#0f172a" stroke="#1e293b" stroke-width="1.5"/>`;
   svg += `<text x="${p1x + p1w / 2}" y="${p1y + 26}" text-anchor="middle" fill="#f8fafc" font-size="14.5" font-weight="bold">1. Parameter-Space Survival Map: (a_P9, e_P9) at m=5 M⊕, i=16°, ϖ=247°</text>`;
-  svg += `<text x="${p1x + p1w / 2}" y="${p1y + 44}" text-anchor="middle" fill="#94a3b8" font-size="11">Cell color = 8-ETNO survival % | Labels show Surv%, 2017 OF201 (OF), 2023 KQ14 (KQ), Pole Warp &amp; V_aph</text>`;
+  svg += `<text x="${p1x + p1w / 2}" y="${p1y + 44}" text-anchor="middle" fill="#94a3b8" font-size="11">Cell color = ${realETNOs.length}-ETNO survival % | Labels show Surv%, 2017 OF201 (OF), 2023 KQ14 (KQ), Pole Warp &amp; V_aph</text>`;
 
   const hx1 = p1x + 74, hy1 = p1y + 62, hw1 = p1w - 100, hh1 = 248;
   const cw = hw1 / aVals.length, ch = hh1 / eVals.length;
@@ -719,7 +834,7 @@ async function main() {
       svg += `<rect x="${(xx + 2).toFixed(1)}" y="${(yy + 2).toFixed(1)}" width="${(cw - 4).toFixed(1)}" height="${(ch - 4).toFixed(1)}" rx="5" fill="${col}" fill-opacity="0.72" stroke="${isGold ? "#facc15" : "#1e293b"}" stroke-width="${isGold ? 2.4 : 1}"/>`;
       svg += `<text x="${(xx + cw / 2).toFixed(1)}" y="${(yy + 18).toFixed(1)}" text-anchor="middle" fill="#f8fafc" font-size="11" font-weight="bold">${Math.round(c.survFrac * 100)}% ${isGold ? "★" : ""}</text>`;
       svg += `<text x="${(xx + cw / 2).toFixed(1)}" y="${(yy + 31).toFixed(1)}" text-anchor="middle" fill="#e2e8f0" font-size="9">OF:${c.ofSurv === 1 ? "✓" : c.ofSurv === 0.5 ? "½" : "✗"} KQ:${c.kqSurv === 1 ? "✓" : c.kqSurv === 0.5 ? "½" : "✗"}</text>`;
-      svg += `<text x="${(xx + cw / 2).toFixed(1)}" y="${(yy + 43).toFixed(1)}" text-anchor="middle" fill="#bae6fd" font-size="8.5">p=${c.poleInc}° | V≈${c.vAph}</text>`;
+      svg += `<text x="${(xx + cw / 2).toFixed(1)}" y="${(yy + 43).toFixed(1)}" text-anchor="middle" fill="#bae6fd" font-size="8.5">w=${c.poleWarp}° | V≈${c.vAph}*</text>`;
     }
   }
   for (let ai = 0; ai < aVals.length; ai++) {
@@ -727,13 +842,13 @@ async function main() {
   }
   svg += `<text x="${hx1 + hw1 / 2}" y="${hy1 + hh1 + 35}" text-anchor="middle" fill="#94a3b8" font-size="11">Planet 9 Semimajor Axis a_P9 (AU)</text>`;
   svg += `<text x="${p1x + 18}" y="${hy1 + hh1 / 2}" text-anchor="middle" fill="#94a3b8" font-size="11" transform="rotate(-90 ${p1x + 18} ${hy1 + hh1 / 2})">Eccentricity e_P9</text>`;
-  svg += `<text x="${p1x + p1w / 2}" y="${p1y + 368}" text-anchor="middle" fill="#facc15" font-size="10.5">★ Gold border = Goldilocks zone: ≥87.5% survival (incl. 2017 OF201 &amp; 2023 KQ14) + ≥3° induced 3D pole warp</text>`;
+  svg += `<text x="${p1x + p1w / 2}" y="${p1y + 368}" text-anchor="middle" fill="#facc15" font-size="10.5">★ Gold border = Goldilocks zone: ≥87.5% survival (incl. 2017 OF201 &amp; 2023 KQ14) + ≥3° induced pole warp | *V from assumed H_V=-6.28</text>`;
 
   // ---- PANEL 2 (TOP RIGHT): ORIENTATION SWEEP (varpi_P9 vs SURVIVAL & POLE WARP) ----
   const p2x = 690, p2y = 74, p2w = 648, p2h = 382;
   svg += `<rect x="${p2x}" y="${p2y}" width="${p2w}" height="${p2h}" rx="12" fill="#0f172a" stroke="#1e293b" stroke-width="1.5"/>`;
   svg += `<text x="${p2x + p2w / 2}" y="${p2y + 26}" text-anchor="middle" fill="#f8fafc" font-size="14.5" font-weight="bold">2. Perihelion Orientation Sweep (ϖ_P9 = 0°..330°) — Can Rotation Rescue OF201?</text>`;
-  svg += `<text x="${p2x + p2w / 2}" y="${p2y + 44}" text-anchor="middle" fill="#94a3b8" font-size="11">Survival count (out of 8 flagship ETNOs) across a_P9 = 380 / 500 / 650 AU (m=5 M⊕, e=0.25, i=16°)</text>`;
+  svg += `<text x="${p2x + p2w / 2}" y="${p2y + 44}" text-anchor="middle" fill="#94a3b8" font-size="11">Survival count (out of ${realETNOs.length} flagship ETNOs) across a_P9 = 380 / 500 / 650 AU (m=5 M⊕, e=0.25, i=16°)</text>`;
 
   const hx2 = p2x + 76, hy2 = p2y + 68, hw2 = p2w - 100, hh2 = 165;
   const cw2 = hw2 / vpVals.length, ch2 = hh2 / vpAVals.length;
@@ -746,17 +861,17 @@ async function main() {
       const xx = hx2 + vi * cw2;
       const c = vpGrid.find((x) => x.a === a && x.varpi === vp);
       const bothOk = c.of201 && c.kq14;
-      const col = c.surv === 8 ? "#15803d" : c.surv === 7 ? "#0369a1" : c.surv >= 5 ? "#b45309" : "#991b1b";
-      svg += `<rect x="${(xx + 1.5).toFixed(1)}" y="${(yy + 2).toFixed(1)}" width="${(cw2 - 3).toFixed(1)}" height="${(ch2 - 4).toFixed(1)}" rx="4" fill="${col}" fill-opacity="0.75" stroke="${bothOk && c.surv >= 7 ? "#facc15" : "#1e293b"}" stroke-width="${bothOk && c.surv >= 7 ? 2 : 1}"/>`;
-      svg += `<text x="${(xx + cw2 / 2).toFixed(1)}" y="${(yy + 22).toFixed(1)}" text-anchor="middle" fill="#f8fafc" font-size="11" font-weight="bold">${c.surv}/8</text>`;
+      const col = c.surv === c.total ? "#15803d" : c.surv === c.total - 1 ? "#0369a1" : c.surv >= c.total - 3 ? "#b45309" : "#991b1b";
+      svg += `<rect x="${(xx + 1.5).toFixed(1)}" y="${(yy + 2).toFixed(1)}" width="${(cw2 - 3).toFixed(1)}" height="${(ch2 - 4).toFixed(1)}" rx="4" fill="${col}" fill-opacity="0.75" stroke="${bothOk && c.surv >= c.total - 1 ? "#facc15" : "#1e293b"}" stroke-width="${bothOk && c.surv >= c.total - 1 ? 2 : 1}"/>`;
+      svg += `<text x="${(xx + cw2 / 2).toFixed(1)}" y="${(yy + 22).toFixed(1)}" text-anchor="middle" fill="#f8fafc" font-size="11" font-weight="bold">${c.surv}/${c.total}</text>`;
       svg += `<text x="${(xx + cw2 / 2).toFixed(1)}" y="${(yy + 36).toFixed(1)}" text-anchor="middle" fill="#e2e8f0" font-size="8.5">${c.of201 ? "O✓" : "O✗"}${c.kq14 ? "K✓" : "K✗"}</text>`;
-      svg += `<text x="${(xx + cw2 / 2).toFixed(1)}" y="${(yy + 48).toFixed(1)}" text-anchor="middle" fill="#bae6fd" font-size="8">${c.synPoleInc.toFixed(1)}°</text>`;
+      svg += `<text x="${(xx + cw2 / 2).toFixed(1)}" y="${(yy + 48).toFixed(1)}" text-anchor="middle" fill="#bae6fd" font-size="8">${c.synPoleWarp.toFixed(1)}°</text>`;
     }
   }
   for (let vi = 0; vi < vpVals.length; vi++) {
     const vp = vpVals[vi];
     svg += `<text x="${(hx2 + (vi + 0.5) * cw2).toFixed(1)}" y="${hy2 + hh2 + 15}" text-anchor="middle" fill="#cbd5e1" font-size="9.5">${vp}°</text>`;
-    svg += `<text x="${(hx2 + (vi + 0.5) * cw2).toFixed(1)}" y="${hy2 + hh2 + 27}" text-anchor="middle" fill="#38bdf8" font-size="8.5">(${(vp + 180) % 360}°)</text>`;
+    svg += `<text x="${(hx2 + (vi + 0.5) * cw2).toFixed(1)}" y="${hy2 + hh2 + 27}" text-anchor="middle" fill="#38bdf8" font-size="8.5">(${vpGrid.find((g) => g.varpi === vp).aphLon.toFixed(0)}°)</text>`;
   }
   svg += `<text x="${hx2 + hw2 / 2}" y="${hy2 + hh2 + 44}" text-anchor="middle" fill="#94a3b8" font-size="10.5">Planet 9 Perihelion ϖ_P9 (Top) | Corresponding Aphelion λ_aph on Sky (Cyan Bottom)</text>`;
 
@@ -769,7 +884,7 @@ async function main() {
   svg += `<text x="${p2x + 32}" y="${p2y + 312}" fill="#38bdf8" font-size="11.5" font-weight="bold">MASS &amp; INCLINATION SENSITIVITY (a = 500 AU, e = 0.25, ϖ = 247°):</text>`;
   const mLines = [2.0, 5.0, 10.0].map((m) => {
     const sub = miGrid.filter((x) => x.mEarth === m);
-    return `m=${m} M⊕: ` + sub.map((x) => `i=${x.inc}°→${x.surv}/8 (OF:${x.of201 ? "✓" : "✗"}, p=${x.synPoleInc.toFixed(1)}°)`).join(" | ");
+    return `m=${m} M⊕: ` + sub.map((x) => `i=${x.inc}°→${x.surv}/${x.total} (OF:${x.of201 ? "✓" : "✗"}, w=${x.synPoleWarp.toFixed(1)}°)`).join(" | ");
   });
   mLines.forEach((ln, idx) => {
     svg += `<text x="${p2x + 32}" y="${p2y + 331 + idx * 15}" fill="#e2e8f0" font-size="10.2">${ln}</text>`;
@@ -779,7 +894,7 @@ async function main() {
   const p3x = 22, p3y = 472, p3w = 648, p3h = 406;
   svg += `<rect x="${p3x}" y="${p3y}" width="${p3w}" height="${p3h}" rx="12" fill="#0f172a" stroke="#1e293b" stroke-width="1.5"/>`;
   svg += `<text x="${p3x + p3w / 2}" y="${p3y + 26}" text-anchor="middle" fill="#f8fafc" font-size="14.5" font-weight="bold">3. Which Real ETNOs Are the Strongest Planet 9 Killers?</text>`;
-  svg += `<text x="${p3x + p3w / 2}" y="${p3y + 44}" text-anchor="middle" fill="#94a3b8" font-size="11">100-Myr survival rate of each flagship ETNO across all 60 (a_P9, e_P9) models vs Null Control (100%)</text>`;
+  svg += `<text x="${p3x + p3w / 2}" y="${p3y + 44}" text-anchor="middle" fill="#94a3b8" font-size="11">100-Myr survival rate of each flagship ETNO across all ${aeGrid.length * 2} (a_P9, e_P9) runs vs Null Control (${nullR.realSurvived}/${nullR.realTotal})</text>`;
 
   const etnoStats = realETNOs.map((et) => {
     let surv = 0, tot = 0, ej = 0, nep = 0;
@@ -810,7 +925,7 @@ async function main() {
       svg += `<text x="${bx0 + 6}" y="${yy + 16.5}" fill="#0f172a" font-size="9" font-weight="bold">${es.nep} Nep / ${es.ej} Ej</text>`;
     }
   });
-  svg += `<text x="${p3x + p3w / 2}" y="${p3y + 382}" text-anchor="middle" fill="#94a3b8" font-size="10.5">Null Control (m_P9 = 0, 100 Myr): 8/8 survive (100%), max energy drift |ΔE/E| = ${nullR.maxRelDE.toExponential(1)}</text>`;
+  svg += `<text x="${p3x + p3w / 2}" y="${p3y + 382}" text-anchor="middle" fill="#94a3b8" font-size="10.5">Null Control (m_P9 = 0, 100 Myr): ${nullR.realSurvived}/${nullR.realTotal} survive (${Math.round((100 * nullR.realSurvived) / nullR.realTotal)}%), max |ΔE/E| (Kepler+J2 Hamiltonian) = ${nullR.maxRelDE.toExponential(1)}</text>`;
 
   // ---- PANEL 4 (BOTTOM RIGHT): SCIENTIFIC SYNTHESIS & NARROWED SEARCH IMPLICATIONS ----
   const p4x = 690, p4y = 472, p4w = 648, p4h = 406;
@@ -824,7 +939,20 @@ async function main() {
 
   const goldSummary = goldilocksAE.length > 0
     ? goldilocksAE.map((g) => `a=${g.a},e=${g.e}(V≈${g.vAph})`).slice(0, 5).join("; ")
-    : "NONE at ϖ=247° (strict tension!)";
+    : "NONE at ϖ=247°";
+  // OF201 survival vs a_P9 (averaged over e and phases) — computed, replaces the former hardcoded trade-off text
+  const ofByA = aVals.map((a) => {
+    const cells = aeGrid.filter((c) => c.a === a);
+    return `${a}:${Math.round((100 * cells.reduce((t, c) => t + c.ofSurv, 0)) / cells.length)}%`;
+  }).join(" ");
+  const warpByA = aVals.map((a) => {
+    const cells = aeGrid.filter((c) => c.a === a);
+    return `${a}:${(cells.reduce((t, c) => t + c.poleWarp, 0) / cells.length).toFixed(1)}°`;
+  }).join(" ");
+  const goldQ = goldilocksAE.map((g) => g.QP9), goldV = goldilocksAE.map((g) => g.vAph), goldA = goldilocksAE.map((g) => g.a);
+  const goldRange = goldilocksAE.length > 0
+    ? `a ≈ ${Math.min(...goldA)}–${Math.max(...goldA)} AU, Q ≈ ${Math.min(...goldQ)}–${Math.max(...goldQ)} AU -> V_aph ≈ ${Math.min(...goldV)}–${Math.max(...goldV)} mag (assumed H_V=-6.28)`
+    : "no (a,e) cell passes the corridor criteria";
 
   const cards = [
     {
@@ -842,16 +970,16 @@ async function main() {
       lines: [
         `• Passing (a,e) cells at ϖ=247°: ${goldilocksAE.length}/${aeGrid.length} -> ${goldSummary}`,
         `• Passing (a,ϖ) orientations: ${goldilocksVP.length}/${vpGrid.length} (best ϖ_P9 clusters shown in Panel 2)`,
-        `• Key physics trade-off: Small a_P9 (<420 AU) destroys OF201/RR205; large a_P9 (>680 AU) weakens pole warp`,
+        `• OF201 survival by a_P9: ${ofByA}`,
+        `• Mean pole warp by a_P9: ${warpByA}`,
       ],
     },
     {
       title: "C. DIRECT OBSERVATIONAL CONSEQUENCES FOR RUBIN / DECAM",
       col: "#38bdf8",
       lines: [
-        `• Surviving orbits push Nox FARTHER & FAINTER (a ≈ 500–700 AU, Q ≈ 625–900 AU -> V_aph ≈ 21.7–23.3 mag)`,
-        `• That explains why shallower surveys (ZTF V<20.5, PS1 V<21.5) saw nothing even outside Galactic Plane!`,
-        `• Rubin LSST (r~24.5 mag single-visit, 9.6 deg²/shot) will decisively test this ENTIRE window in 2026–2028.`,
+        `• Corridor cells: ${goldRange}`,
+        `• Compare with survey depths (external, not computed here): ZTF ~20.5, PS1 ~21.5, Rubin single-visit ~24.5 mag`,
       ],
     },
   ];
@@ -873,4 +1001,4 @@ async function main() {
   console.log(`Saved N-body SVG  -> ${svgPath}`);
 }
 
-main();
+if (isMainThread && process.argv[1] && path.resolve(process.argv[1]) === __filename) main();

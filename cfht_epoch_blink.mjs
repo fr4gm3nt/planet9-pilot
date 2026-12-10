@@ -62,7 +62,15 @@ function parseHeaderAt(buf, startOff) {
   return { header, dataStart: off, foundEnd };
 }
 
-function parseAllImageHDUs(buf) {
+// Big-endian FITS pixel readers: [bytes per pixel, reader, isInteger]
+const PIXEL_READERS = {
+  16: [2, (b, p) => b.readInt16BE(p), true],
+  32: [4, (b, p) => b.readInt32BE(p), true],
+  [-32]: [4, (b, p) => b.readFloatBE(p), false],
+  [-64]: [8, (b, p) => b.readDoubleBE(p), false],
+};
+
+export function parseAllImageHDUs(buf) {
   const images = [];
   let off = 0, primaryHdr = {}, idx = 0;
   while (off + 2880 <= buf.length) {
@@ -85,18 +93,16 @@ function parseAllImageHDUs(buf) {
       const blank = Number.isFinite(h.BLANK) ? h.BLANK : null;
       const data = new Float32Array(nx * ny);
       const ds = p.dataStart;
-      if (bitpix === 16) {
-        for (let i = 0; i < nx * ny; i++) {
-          const pos = ds + i * 2;
-          if (pos + 2 > buf.length) { data[i] = NaN; continue; }
-          const raw = buf.readInt16BE(pos);
-          data[i] = ((blank !== null && raw === blank) || raw === -32768) ? NaN : bzero + bscale * raw;
-        }
-      } else if (bitpix === -32) {
-        for (let i = 0; i < nx * ny; i++) {
-          const pos = ds + i * 4;
-          data[i] = pos + 4 <= buf.length ? buf.readFloatBE(pos) : NaN;
-        }
+      const rd = PIXEL_READERS[bitpix];
+      if (!rd) throw new Error(`Unsupported FITS BITPIX=${bitpix}`);
+      const [nb, read, isInt] = rd;
+      for (let i = 0; i < nx * ny; i++) {
+        const pos = ds + i * nb;
+        if (pos + nb > buf.length) { data[i] = NaN; continue; }
+        const raw = read(buf, pos);
+        // BLANK applies to integer data only; legacy -32768 sentinel kept for BITPIX 16
+        if (isInt && ((blank !== null && raw === blank) || (bitpix === 16 && raw === -32768))) data[i] = NaN;
+        else data[i] = bzero + bscale * raw;
       }
       images.push({ header: { ...primaryHdr, ...h }, nx, ny, data });
     }
@@ -147,19 +153,44 @@ function buildWcsSkyToPixel(header, isCenteredCutout = false, nx = 0, ny = 0) {
   };
 }
 
-function measureAtSky(images, ra, dec, searchRadPx = 3, isCentered = false) {
+// Measured cross-survey WCS jitter; static-source search radius must be >= 3x this.
+const WCS_JITTER_ARCSEC = 1.48;
+// ponytail: PS1 3pi stack 5-sigma point-source depths are the published nominal values (Chambers+2016), not measured per cutout.
+const PS1_STACK_DEPTH = { g: 23.3, r: 23.2, i: 23.1, z: 22.3, y: 21.4 };
+
+function pixelScaleArcsec(h) {
+  if (Number.isFinite(h.CD1_1)) return Math.sqrt(Math.abs(h.CD1_1 * (h.CD2_2 ?? 0) - (h.CD1_2 ?? 0) * (h.CD2_1 ?? 0))) * 3600;
+  if (Number.isFinite(h.CDELT1) && Number.isFinite(h.CDELT2)) return Math.sqrt(Math.abs(h.CDELT1 * h.CDELT2)) * 3600;
+  return NaN;
+}
+export const searchRadiusPx = (scaleArcsec) => Math.ceil((3 * WCS_JITTER_ARCSEC) / scaleArcsec);
+
+// 5-sigma depth in a 1" radius aperture from the frame's own header ZP; null when the header carries no ZP.
+// ponytail: assumes MAGZERO is a total-counts ZP and Elixir PHOT_C is per-second (adds 2.5 log10 EXPTIME).
+function headerDepth5Sigma(h, sig, scale) {
+  const zp = Number.isFinite(h.MAGZERO) ? h.MAGZERO
+    : Number.isFinite(h.PHOT_C) && h.EXPTIME > 0 ? h.PHOT_C + 2.5 * Math.log10(h.EXPTIME) : null;
+  if (zp === null) return null;
+  return Number((zp - 2.5 * Math.log10(5 * sig * Math.sqrt(Math.PI) * (1.0 / scale))).toFixed(2));
+}
+
+function measureAtSky(images, ra, dec, isCentered = false, depthFn = null) {
   for (const img of images) {
+    const scale = pixelScaleArcsec(img.header);
+    if (!(scale > 0)) continue;
+    const searchRadPx = searchRadiusPx(scale);
+    const rIn = searchRadPx + 6, rOut = rIn + 16;
     const fn = buildWcsSkyToPixel(img.header, isCentered, img.nx, img.ny);
     if (!fn) continue;
     const p = fn(ra, dec);
     if (!p) continue;
     const cx = Math.round(p.x), cy = Math.round(p.y);
-    if (cx < 10 || cx >= img.nx - 10 || cy < 10 || cy >= img.ny - 10) continue;
-    // Background annulus r in [10, 26]
+    if (cx < rOut || cx >= img.nx - rOut || cy < rOut || cy >= img.ny - rOut) continue;
+    // Background annulus outside the search circle
     const bg = [];
-    for (let dy = -26; dy <= 26; dy++) for (let dx = -26; dx <= 26; dx++) {
+    for (let dy = -rOut; dy <= rOut; dy++) for (let dx = -rOut; dx <= rOut; dx++) {
       const r2 = dx * dx + dy * dy;
-      if (r2 < 100 || r2 > 676) continue;
+      if (r2 < rIn * rIn || r2 > rOut * rOut) continue;
       const x = cx + dx, y = cy + dy;
       if (x < 0 || x >= img.nx || y < 0 || y >= img.ny) continue;
       const v = img.data[y * img.nx + x];
@@ -170,10 +201,16 @@ function measureAtSky(images, ra, dec, searchRadPx = 3, isCentered = false) {
     const med = bg[bg.length >> 1];
     const sig = (bg.map((v) => Math.abs(v - med)).sort((a, b) => a - b)[bg.length >> 1] || 1) * 1.4826;
     const ctrSnr = (img.data[cy * img.nx + cx] - med) / sig;
-    let peakSnr = -99, pkDx = 0, pkDy = 0;
+    // Peak of the 3x3 box-sum SNR (white-noise sigma = 3*sig) inside the search circle; nSearchPx feeds the trials correction.
+    let peakSnr = -99, pkDx = 0, pkDy = 0, nSearchPx = 0;
     for (let dy = -searchRadPx; dy <= searchRadPx; dy++) for (let dx = -searchRadPx; dx <= searchRadPx; dx++) {
-      const s = (img.data[(cy + dy) * img.nx + (cx + dx)] - med) / sig;
-      if (Number.isFinite(s) && s > peakSnr) { peakSnr = s; pkDx = dx; pkDy = dy; }
+      if (dx * dx + dy * dy > searchRadPx * searchRadPx) continue;
+      let sum = 0;
+      for (let by = -1; by <= 1; by++) for (let bx = -1; bx <= 1; bx++) sum += img.data[(cy + dy + by) * img.nx + (cx + dx + bx)] - med;
+      const s = sum / (3 * sig);
+      if (!Number.isFinite(s)) continue;
+      nSearchPx++;
+      if (s > peakSnr) { peakSnr = s; pkDx = dx; pkDy = dy; }
     }
     // Extract 25x25 patch centered on (cx, cy) normalized by (v - med) / sig
     const patch = new Float32Array(25 * 25);
@@ -182,9 +219,38 @@ function measureAtSky(images, ra, dec, searchRadPx = 3, isCentered = false) {
       const v = (x >= 0 && x < img.nx && y >= 0 && y < img.ny) ? img.data[y * img.nx + x] : NaN;
       patch[j * 25 + i] = Number.isFinite(v) ? (v - med) / sig : 0;
     }
-    return { valid: true, ctrSnr: +ctrSnr.toFixed(2), peakSnr: +peakSnr.toFixed(2), pkDx, pkDy, patch, filter: img.header.FILTER || "?" };
+    const depth5Sigma = depthFn ? depthFn(img.header, sig, scale) : null;
+    return { valid: true, ctrSnr: +ctrSnr.toFixed(2), peakSnr: +peakSnr.toFixed(2), pkDx, pkDy, searchRadPx, nSearchPx, depth5Sigma, patch, filter: img.header.FILTER || "?" };
   }
   return { valid: false, ctrSnr: null, peakSnr: null, patch: null };
+}
+
+// Per-survey status at the candidate position. Thresholds are raised by the look-elsewhere floor sqrt(2 ln N)
+// because the (>= 3x jitter) search circle contains N independent-ish trials.
+export function archivalStatus(m, candMag) {
+  if (!m?.valid) return "NO_DATA";
+  const floor = Math.sqrt(2 * Math.log(Math.max(2, m.nSearchPx || 2)));
+  if (m.peakSnr >= Math.max(4, floor + 1)) return "DETECTED";
+  if (m.peakSnr >= Math.max(3, floor)) return "FAINT";
+  // A non-detection only means "absent" if the survey is deep enough to have seen the candidate.
+  if (Number.isFinite(candMag) && Number.isFinite(m.depth5Sigma) && candMag <= m.depth5Sigma) return "ABSENT";
+  return "TOO_SHALLOW";
+}
+
+export function blinkVerdict(mPs1, mOld, mDisc, candMag) {
+  const st = [archivalStatus(mPs1, candMag), archivalStatus(mOld, candMag)];
+  if (st.includes("DETECTED")) return "REJECTED_STATIC_STAR_OR_GALAXY";
+  if (st.includes("FAINT")) return "LIKELY_FAINT_STATIC_SOURCE";
+  if (st.includes("ABSENT")) return archivalStatus(mDisc, -Infinity) === "DETECTED" ? "PASS_GENUINE_MOVING_OR_TRANSIENT" : "EMPTY_IN_ARCHIVE_WEAK_IN_DISC";
+  if (st.includes("TOO_SHALLOW")) return "INCONCLUSIVE (too shallow)";
+  return "NEEDS_MANUAL_CHECK";
+}
+
+// Discovery frame = exposure closest in time to the candidate's reference epoch.
+export function nearestExposure(exposures, mjdRef) {
+  const withMjd = (exposures || []).filter((e) => Number.isFinite(Number(e.mjd)));
+  if (!withMjd.length || !Number.isFinite(mjdRef)) return (exposures || [])[0] || null;
+  return withMjd.reduce((b, e) => (Math.abs(e.mjd - mjdRef) < Math.abs(b.mjd - mjdRef) ? e : b));
 }
 
 async function fetchPS1StackCutout(ra, dec, band = "r") {
@@ -262,23 +328,22 @@ function patchToSvgRects(patch, x0, y0, cellPx = 4) {
 
 async function main() {
   let targets = [];
-  let discObsId = null;
   let outPrefix = "cfht_epoch_blink";
 
   if (CLI.catalog) {
     const cat = JSON.parse(fs.readFileSync(CLI.catalog, "utf8"));
     const topN = CLI.top ? Number(CLI.top) : 15;
     outPrefix = `blink_${cat.prefix || path.basename(CLI.catalog, "_catalog.json")}`;
-    discObsId = cat.exposuresUsed?.[0]?.obsId || null;
     targets = (cat.blindDetections || [])
       .sort((a, b) => (b.looSnr || b.snr || 0) - (a.looSnr || a.snr || 0))
       .slice(0, topN)
       .map((d, i) => ({
         name: `${d.tileId || "T"}_${d.scan === "SCAN_C_EXTREME_TNO_P9" ? "C" : "B"}${i + 1}`,
-        ra: d.ra, dec: d.dec, mjdRef: d.mjdRef, distAU: d.distAU, snr: d.snr, looSnr: d.looSnr, rMag: d.approxRmag,
+        ra: d.ra, dec: d.dec, mjdRef: d.mjdRef, distAU: d.distAU, snr: d.snr, looSnr: d.looSnr, rMag: d.approxRmag ?? null,
+        discObsId: nearestExposure(cat.exposuresUsed, d.mjdRef)?.obsId || null,
       }));
   } else if (CLI.ra && CLI.dec) {
-    targets = [{ name: "ADHOC", ra: Number(CLI.ra), dec: Number(CLI.dec), mjdRef: Number(CLI.mjd || 60231), distAU: Number(CLI.dist || 500), snr: 0, looSnr: 0, rMag: 0 }];
+    targets = [{ name: "ADHOC", ra: Number(CLI.ra), dec: Number(CLI.dec), mjdRef: Number(CLI.mjd || 60231), distAU: Number(CLI.dist || 500), snr: 0, looSnr: 0, rMag: CLI.mag ? Number(CLI.mag) : null, discObsId: CLI.obs || null }];
   } else {
     console.log("Usage: node cfht_epoch_blink.mjs --catalog=results/cfht_*_catalog.json [--top=15]");
     process.exit(0);
@@ -302,22 +367,16 @@ async function main() {
     const [ps1Imgs, oldImgs, discImgs] = await Promise.all([
       fetchPS1StackCutout(t.ra, t.dec, "r"),
       bestOld ? fetchCadcMiniCutout(bestOld.obsId, t.ra, t.dec) : Promise.resolve(null),
-      discObsId ? fetchCadcMiniCutout(discObsId, t.ra, t.dec) : Promise.resolve(null),
+      t.discObsId ? fetchCadcMiniCutout(t.discObsId, t.ra, t.dec) : Promise.resolve(null),
     ]);
-    const mPs1 = ps1Imgs ? measureAtSky(ps1Imgs, t.ra, t.dec, 3, true) : { valid: false };
-    const mOld = oldImgs ? measureAtSky(oldImgs, t.ra, t.dec, 3) : { valid: false };
-    const mDisc = discImgs ? measureAtSky(discImgs, t.ra, t.dec, 3) : { valid: false };
+    const mPs1 = ps1Imgs ? measureAtSky(ps1Imgs, t.ra, t.dec, true, () => PS1_STACK_DEPTH.r) : { valid: false };
+    const mOld = oldImgs ? measureAtSky(oldImgs, t.ra, t.dec, false, headerDepth5Sigma) : { valid: false };
+    const mDisc = discImgs ? measureAtSky(discImgs, t.ra, t.dec, false) : { valid: false };
 
-    const staticHit = (mPs1.valid && mPs1.peakSnr >= 4.0) || (mOld.valid && mOld.peakSnr >= 4.0);
-    const faintStatic = (mPs1.valid && mPs1.peakSnr >= 3.0) || (mOld.valid && mOld.peakSnr >= 3.0);
-    let verdict = "NEEDS_MANUAL_CHECK";
-    if (staticHit) verdict = "REJECTED_STATIC_STAR_OR_GALAXY";
-    else if (faintStatic) verdict = "LIKELY_FAINT_STATIC_SOURCE";
-    else if ((mPs1.valid || mOld.valid) && mDisc.valid && mDisc.peakSnr >= 4.0) verdict = "PASS_GENUINE_MOVING_OR_TRANSIENT";
-    else if (mPs1.valid || mOld.valid) verdict = "EMPTY_IN_ARCHIVE_WEAK_IN_DISC";
+    const verdict = blinkVerdict(mPs1, mOld, mDisc, t.rMag);
 
     console.log(`  [${t.name}] RA=${t.ra.toFixed(5)} Dec=${t.dec.toFixed(5)} (D~${t.distAU}AU SNR=${t.snr}σ) | PS1_pk=${mPs1.peakSnr ?? "N/A"}σ | OldCFHT(${bestOld?.date || "none"})_pk=${mOld.peakSnr ?? "N/A"}σ | Disc_pk=${mDisc.peakSnr ?? "N/A"}σ -> ${verdict}`);
-    results.push({ ...t, bestOldDate: bestOld?.date || null, mPs1: { valid: mPs1.valid, ctrSnr: mPs1.ctrSnr, peakSnr: mPs1.peakSnr }, mOld: { valid: mOld.valid, ctrSnr: mOld.ctrSnr, peakSnr: mOld.peakSnr }, mDisc: { valid: mDisc.valid, ctrSnr: mDisc.ctrSnr, peakSnr: mDisc.peakSnr }, verdict, _patches: { old: mOld.patch, ps1: mPs1.patch, disc: mDisc.patch } });
+    results.push({ ...t, bestOldDate: bestOld?.date || null, mPs1: { valid: mPs1.valid, ctrSnr: mPs1.ctrSnr, peakSnr: mPs1.peakSnr, depth5Sigma: mPs1.depth5Sigma ?? null, searchRadPx: mPs1.searchRadPx ?? null, status: archivalStatus(mPs1, t.rMag) }, mOld: { valid: mOld.valid, ctrSnr: mOld.ctrSnr, peakSnr: mOld.peakSnr, depth5Sigma: mOld.depth5Sigma ?? null, searchRadPx: mOld.searchRadPx ?? null, status: archivalStatus(mOld, t.rMag) }, mDisc: { valid: mDisc.valid, ctrSnr: mDisc.ctrSnr, peakSnr: mDisc.peakSnr }, verdict, _patches: { old: mOld.patch, ps1: mPs1.patch, disc: mDisc.patch } });
   }
 
   // Render SVG Epoch-Blink Board
@@ -349,4 +408,6 @@ async function main() {
   console.log(`Saved Epoch-Blink SVG  -> ${outSvg}`);
 }
 
-main().catch((e) => { console.error("FATAL:", e); process.exit(1); });
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((e) => { console.error("FATAL:", e); process.exit(1); });
+}

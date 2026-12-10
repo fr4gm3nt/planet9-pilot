@@ -2,7 +2,7 @@
 // Streams ONLY HDU 0 + HDU 1 (CCD S29, ~5.2 MB instead of 320 MB = 60x bandwidth reduction!),
 // decompresses FITS RICE_1 (BLOCKSIZE=32, BYTEPIX=4, ZBITPIX=-32) in pure zero-dependency Node.js,
 // extracts a multi-tile 4'x4' (960x960, 0.25"/px) North-up TAN-WCS mosaic across S29's 9'x18' FOV,
-// subtracts Legacy Survey DR10 (ls-dr10) 24.5-25.0 mag static sky, cross-matches Gaia DR4 + SkyBoT (W84),
+// subtracts Legacy Survey DR10 (ls-dr10) 24.5-25.0 mag static sky, cross-matches Gaia DR3 (PM-propagated) + SkyBoT (W84),
 // and runs wild_scan_run.mjs (Outer Solar System D >= 30 AU) + writes survey_ledger-compatible catalog & SVG!
 //
 // Usage:
@@ -46,8 +46,9 @@ const SELF_TEST_ONLY = CLI.flags.has("self-test");
 const KEEP_FITS = CLI.flags.has("keep-fits");
 const PREFERRED_FILTERS = (CLI.filters || "VR,i,r,z,g").split(",").map((s) => s.trim());
 
-fs.mkdirSync(WORK_DIR, { recursive: true });
-fs.mkdirSync(OUT_DIR, { recursive: true });
+// Observing-night key: local noon boundary at the observatory (CTIO lon = -70.81 deg), robust across UTC midnight.
+const CTIO_LON_DEG = -70.81;
+export const nightKey = (mjd, lonDeg = CTIO_LON_DEG) => Math.floor(mjd + lonDeg / 360 - 0.5);
 
 // ======================== FITS HEADER + PURE-JS RICE_1 DECOMPRESSOR ========================
 function parseHeaderAt(buf, startOff) {
@@ -135,16 +136,52 @@ function riceDecomp32(buf, start, len, nx, blockSize) {
   return out;
 }
 
+// FITS tiled-image-compression dither sequence (Pence et al.; FITS std 4.0 sec 10.2): N=10000, a=16807, m=2^31-1, seed=1.
+const N_RANDOM = 10000;
+const DITHER_RAND = (() => {
+  const r = new Float32Array(N_RANDOM); // cfitsio stores these as float — keep float32 rounding for bit-exact undithering
+  let seed = 1;
+  for (let i = 0; i < N_RANDOM; i++) {
+    const temp = 16807 * seed;
+    seed = temp - 2147483647 * Math.floor(temp / 2147483647);
+    r[i] = seed / 2147483647;
+  }
+  return r;
+})();
+
+// Dequantize one tile of quantized ints. tileIdx is 0-based; method is ZQUANTIZ.
+export function dequantizeTile(ints, zscale, zzero, tileIdx, zdither0, method, out = new Float32Array(ints.length), outOff = 0) {
+  const NULL_INT = -2147483647, ZERO_INT = -2147483646;
+  const dither = method === "SUBTRACTIVE_DITHER_1" || method === "SUBTRACTIVE_DITHER_2";
+  let iseed = dither ? (tileIdx + zdither0 - 1) % N_RANDOM : 0;
+  let nextrand = dither ? Math.floor(DITHER_RAND[iseed] * 500) : 0;
+  for (let i = 0; i < ints.length; i++) {
+    const iv = ints[i];
+    if (iv === NULL_INT) out[outOff + i] = NaN;
+    else if (method === "SUBTRACTIVE_DITHER_2" && iv === ZERO_INT) out[outOff + i] = 0;
+    else if (dither) out[outOff + i] = (iv - DITHER_RAND[nextrand] + 0.5) * zscale + zzero;
+    else out[outOff + i] = iv * zscale + zzero;
+    if (dither && ++nextrand === N_RANDOM) {
+      if (++iseed === N_RANDOM) iseed = 0;
+      nextrand = Math.floor(DITHER_RAND[iseed] * 500);
+    }
+  }
+  return out;
+}
+
 function decompressHdu1(buf, hdu0, hdu1) {
   const h = hdu1.header;
   const nx = h.ZNAXIS1, ny = h.ZNAXIS2;
+  if (String(h.ZCMPTYPE || "").trim() !== "RICE_1") throw new Error(`Unsupported ZCMPTYPE='${h.ZCMPTYPE}' (only RICE_1)`);
+  const zquantiz = String(h.ZQUANTIZ || "NO_DITHER").trim();
+  if (!["NO_DITHER", "SUBTRACTIVE_DITHER_1", "SUBTRACTIVE_DITHER_2"].includes(zquantiz)) throw new Error(`Unsupported ZQUANTIZ='${zquantiz}'`);
+  if ((h.ZTILE1 ?? nx) !== nx || (h.ZTILE2 ?? 1) !== 1) throw new Error(`Unsupported tiling ZTILE=${h.ZTILE1}x${h.ZTILE2} (row tiles only)`);
+  const zdither0 = Number.isFinite(h.ZDITHER0) ? h.ZDITHER0 : 1;
   const rowBytes = h.NAXIS1;
   const tableStart = hdu1.dataStart;
   const heapStart = tableStart + rowBytes * ny;
   const blockSize = h.ZVAL1 || 32;
   const data = new Float32Array(nx * ny);
-  const NULL_INT = -2147483647;
-  const ZERO_INT = -2147483646;
 
   // Locate COMPRESSED_DATA, ZSCALE, ZZERO column byte offsets dynamically
   const tfields = h.TFIELDS || 3;
@@ -172,13 +209,7 @@ function decompressHdu1(buf, hdu0, hdu1) {
     const zscale = buf.readDoubleBE(rowOff + colScaleOff);
     const zzero = buf.readDoubleBE(rowOff + colZeroOff);
     const irow = riceDecomp32(buf, heapStart + compOff, compLen, nx, blockSize);
-    const base = y * nx;
-    for (let x = 0; x < nx; x++) {
-      const iv = irow[x];
-      if (iv === NULL_INT) data[base + x] = NaN;
-      else if (iv === ZERO_INT) data[base + x] = 0;
-      else data[base + x] = zzero + zscale * iv;
-    }
+    dequantizeTile(irow, zscale, zzero, y, zdither0, zquantiz, data, y * nx);
   }
   return { header: { ...hdu0.header, ...h }, nx, ny, data };
 }
@@ -411,7 +442,7 @@ function selectTightBurst(exposures) {
         e.mjd >= anchor.mjd - 0.05 &&
         e.mjd <= anchor.mjd + MAX_SPAN_DAYS
     );
-    const nights = new Set(near.map((e) => Math.floor(e.mjd))).size;
+    const nights = new Set(near.map((e) => nightKey(e.mjd))).size;
     if (nights < 3 || near.length < 5) continue;
     // Prefer single-band or 2-band deep exposures (i/r/VR/z) with balanced multi-night sampling
     const byFlt = new Map();
@@ -431,7 +462,7 @@ function selectTightBurst(exposures) {
   const fltRank = { VR: 5, i: 4, r: 4, z: 3, g: 2 };
   const byNight = new Map();
   for (const e of bestCluster) {
-    const n = Math.floor(e.mjd);
+    const n = nightKey(e.mjd);
     if (!byNight.has(n)) byNight.set(n, []);
     byNight.get(n).push(e);
   }
@@ -535,7 +566,7 @@ function extractHduFromFile(cachePath, targetHduIdx) {
   throw new Error(`HDU ${targetHduIdx} not found`);
 }
 
-// ======================== LS-DR10, GAIA DR4, SKYBOT ========================
+// ======================== LS-DR10, GAIA DR3, SKYBOT ========================
 async function fetchWithHardTimeout(url, ms = 20000) {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), ms);
@@ -547,6 +578,19 @@ async function fetchWithHardTimeout(url, ms = 20000) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+// LS-DR10 cutouts are 0 outside the survey footprint: treat 0/blank as NaN and require >= 75% coverage.
+// Returns { header, nx, ny, data, validFrac } or { error: reason }. Pixel units: nanomaggies (AB ZP 22.5).
+export function applyLSCoverage(fits, minValid = 0.75) {
+  let ok = 0;
+  for (let i = 0; i < fits.data.length; i++) {
+    const v = fits.data[i];
+    if (!Number.isFinite(v) || v === 0) fits.data[i] = NaN;
+    else ok++;
+  }
+  const validFrac = fits.data.length ? ok / fits.data.length : 0;
+  return validFrac >= minValid ? { ...fits, validFrac } : { error: `LS-DR10 coverage ${(validFrac * 100).toFixed(1)}% < ${minValid * 100}%` };
 }
 
 async function fetchLSDR10Stack(ra, dec, sizePx, flt) {
@@ -562,16 +606,22 @@ async function fetchLSDR10Stack(ra, dec, sizePx, flt) {
   };
   if (flt === "VR") {
     const [fg, fr] = await Promise.all([fetchBand("g"), fetchBand("r")]);
-    if (!fg || !fr) return fg || fr;
+    if (!fg || !fr) {
+      const one = fg || fr;
+      return one ? applyLSCoverage(one) : { error: "LS-DR10 g/r download failed" };
+    }
     const out = new Float32Array(fg.nx * fg.ny);
-    for (let i = 0; i < out.length; i++) out[i] = 0.4 * fg.data[i] + 0.6 * fr.data[i];
-    return { header: fr.header, nx: fr.nx, ny: fr.ny, data: out };
+    // 0 in either band = outside footprint -> blend becomes NaN via applyLSCoverage
+    for (let i = 0; i < out.length; i++) out[i] = fg.data[i] === 0 || fr.data[i] === 0 ? NaN : 0.4 * fg.data[i] + 0.6 * fr.data[i];
+    return applyLSCoverage({ header: fr.header, nx: fr.nx, ny: fr.ny, data: out });
   }
-  return await fetchBand(flt);
+  const st = await fetchBand(flt);
+  return st ? applyLSCoverage(st) : { error: `LS-DR10 ${flt} download failed` };
 }
 
-async function fetchGaiaDR4(ra, dec, radiusDeg = 0.25) {
-  const adql = `SELECT source_id, ra, dec, phot_g_mean_mag FROM gaiadr3.gaia_source WHERE 1=CONTAINS(POINT('ICRS',ra,dec),CIRCLE('ICRS',${ra.toFixed(5)},${dec.toFixed(5)},${radiusDeg})) AND phot_g_mean_mag < 21.0`;
+// Gaia DR3 (epoch J2016.0). Positions are propagated to the observation epoch with propagateGaia().
+async function fetchGaiaDR3(ra, dec, radiusDeg = 0.25) {
+  const adql = `SELECT source_id, ra, dec, phot_g_mean_mag, pmra, pmdec FROM gaiadr3.gaia_source WHERE 1=CONTAINS(POINT('ICRS',ra,dec),CIRCLE('ICRS',${ra.toFixed(5)},${dec.toFixed(5)},${radiusDeg})) AND phot_g_mean_mag < 21.0`;
   const mirrors = [
     `https://gaia.ari.uni-heidelberg.de/tap/sync?REQUEST=doQuery&LANG=ADQL&FORMAT=json&QUERY=${encodeURIComponent(adql)}`,
     `https://gea.esac.esa.int/tap-server/tap/sync?REQUEST=doQuery&LANG=ADQL&FORMAT=json&QUERY=${encodeURIComponent(adql)}`,
@@ -588,6 +638,8 @@ async function fetchGaiaDR4(ra, dec, radiusDeg = 0.25) {
           ra: Number(row[1]),
           dec: Number(row[2]),
           phot_g_mean_mag: Number(row[3]),
+          pmra: Number(row[4]) || 0, // mas/yr, already includes cos(dec)
+          pmdec: Number(row[5]) || 0,
         }));
         if (stars.length > 0) return stars;
       } catch {}
@@ -597,11 +649,37 @@ async function fetchGaiaDR4(ra, dec, radiusDeg = 0.25) {
   return [];
 }
 
-async function querySkyBoT(ra, dec, mjd, srDeg = 0.22) {
+// Linear proper-motion propagation from Gaia DR3 epoch J2016.0 (MJD 57388.5) to `mjd`.
+export function propagateGaia(stars, mjd) {
+  const dtYr = (mjd - 57388.5) / 365.25;
+  return stars.map((s) => ({
+    ...s,
+    ra: s.ra + ((s.pmra || 0) * dtYr) / (3600000 * Math.cos(s.dec * DEG)),
+    dec: s.dec + ((s.pmdec || 0) * dtYr) / 3600000,
+  }));
+}
+
+// Returns objects[] on success, null when the query failed (after one retry) — callers must NOT treat null as "no objects".
+export async function querySkyBoT(ra, dec, mjd, srDeg = 0.22, retryDelayMs = 2000) {
+  for (let att = 1; att <= 2; att++) {
+    const objs = await querySkyBoTOnce(ra, dec, mjd, srDeg);
+    if (objs) return objs;
+    if (att === 1) await new Promise((r) => setTimeout(r, retryDelayMs));
+  }
+  return null;
+}
+
+// Non-KNOWN detections in a tile where any SkyBoT night failed cannot be called unknown.
+export function markSkybotUnverified(dets, skybotNights) {
+  if (!(skybotNights || []).some((n) => n.skybotFailed)) return dets;
+  return dets.map((d) => (d.skybot?.status === "KNOWN_MPC" ? d : { ...d, skybot: { ...(d.skybot || {}), status: "UNVERIFIED_QUERY_FAILED", match: null } }));
+}
+
+async function querySkyBoTOnce(ra, dec, mjd, srDeg) {
   const url = `https://ssp.imcce.fr/webservices/skybot/api/conesearch.php?-ep=${(mjd + 2400000.5).toFixed(5)}&-ra=${ra.toFixed(5)}&-dec=${dec.toFixed(5)}&-sr=${srDeg}&-mime=text&-output=basic&-loc=W84`;
   try {
     const res = await fetchWithHardTimeout(url, 15000);
-    if (!res.ok) return [];
+    if (!res.ok) return null;
     const objs = [];
     for (const line of res.text.split(/\r?\n/)) {
       if (!line || line.startsWith("#")) continue;
@@ -620,7 +698,7 @@ async function querySkyBoT(ra, dec, mjd, srDeg = 0.22) {
       });
     }
     return objs;
-  } catch { return []; }
+  } catch { return null; }
 }
 
 function verifyAstrometryAndDepth(data, nx, ny, ra0, dec0, gaiaStars) {
@@ -660,10 +738,11 @@ function verifyAstrometryAndDepth(data, nx, ny, ra0, dec0, gaiaStars) {
   }
   errs.sort((a, b) => a - b);
   zps.sort((a, b) => a - b);
-  const medErr = errs.length ? errs[Math.floor(errs.length / 2)] : 99;
-  const zp = zps.length ? zps[Math.floor(zps.length / 2)] : 31.0;
-  const depth5Sigma = Number((zp - 2.5 * Math.log10(5 * sig * Math.sqrt(Math.PI * 16))).toFixed(2));
-  return { matchedStars: errs.length, medianAstromErrArcsec: Number(medErr.toFixed(3)), depth5Sigma };
+  // No Gaia matches -> not measured (null); never substitute a nominal ZP/depth.
+  const medErr = errs.length ? Number(errs[Math.floor(errs.length / 2)].toFixed(3)) : null;
+  const zp = zps.length ? zps[Math.floor(zps.length / 2)] : null;
+  const depth5Sigma = zp === null ? null : Number((zp - 2.5 * Math.log10(5 * sig * Math.sqrt(Math.PI * 16))).toFixed(2));
+  return { matchedStars: errs.length, medianAstromErrArcsec: medErr, depth5Sigma };
 }
 
 function generateSkyMapSVG(catalog, outSvg) {
@@ -705,8 +784,19 @@ function generateSkyMapSVG(catalog, outSvg) {
 }
 
 // ======================== MAIN ========================
+// Read this run's wild_scan_run output (freshness check: a stale real/self-test result is never mixed in).
+function readScanResult(dir, outfile, selfTest, sinceMs) {
+  // Contract with wild_scan_run: self-test output name = name.replace(/(_catalog)?(\.[^./]+)?$/, "_selftest$1$2")
+  const name = selfTest ? outfile.replace(/(_catalog)?(\.[^./]+)?$/, "_selftest$1$2") : outfile;
+  const p = path.join(dir, name);
+  if (fs.existsSync(p) && fs.statSync(p).mtimeMs >= sinceMs - 1000) return JSON.parse(fs.readFileSync(p, "utf8"));
+  return null;
+}
+
 async function main() {
   const tStart = Date.now();
+  fs.mkdirSync(WORK_DIR, { recursive: true });
+  fs.mkdirSync(OUT_DIR, { recursive: true });
   console.log(`=== DECam v5 (2025–2026 NOIRLab Archive Streaming Hunter) ===`);
   console.log(`Field center: RA=${FIELD_RA}°, Dec=${FIELD_DEC >= 0 ? "+" : ""}${FIELD_DEC}° | dates >= ${DATE_MIN} | minexp >= ${MIN_EXPTIME}s | minZP >= ${MIN_ZP} | maxFWHM <= ${MAX_FWHM}px`);
 
@@ -717,7 +807,7 @@ async function main() {
     console.error("Not enough tight-pointing multi-night exposures found!");
     process.exit(1);
   }
-  const nights = new Set(burst.map((e) => Math.floor(e.mjd))).size;
+  const nights = new Set(burst.map((e) => nightKey(e.mjd))).size;
   const span = burst[burst.length - 1].mjd - burst[0].mjd;
   console.log(`2) Selected ${burst.length} exposures across ${nights} nights (span=${span.toFixed(1)}d):`);
   burst.forEach((e, i) => console.log(`   [${i}] ${e.dateObs} | ${e.filter} | ${e.exptime}s | RA=${e.ra.toFixed(4)} Dec=${e.dec.toFixed(4)} | ${e.filename}`));
@@ -749,7 +839,7 @@ async function main() {
   const skippedCcds = [];
   let totalOrbits = 0, totalScanB = 0, totalScanC = 0, totalGhosts = 0;
 
-  const obsNight = (mjd) => Math.floor(mjd - 0.72);
+  const obsNight = nightKey;
 
   for (const hduIdx of HDU_LIST) {
     console.log(`\n================ PROCESSING HDU ${hduIdx} ================`);
@@ -858,18 +948,20 @@ async function main() {
     const activeTilePlan = SELF_TEST_ONLY ? [tileList[Math.floor(tileList.length / 2)]] : tileList;
     console.log(`   Planned ${activeTilePlan.length} tiles (${nRows}x${nCols}) inside CCD ${ccdName}!`);
 
-    const allGaiaStars = await fetchGaiaDR4(ccdCenterRa, ccdCenterDec, 0.25);
-    console.log(`   Retrieved ${allGaiaStars.length} Gaia DR4 stars for CCD ${ccdName}.`);
+    const allGaiaStars = await fetchGaiaDR3(ccdCenterRa, ccdCenterDec, 0.25);
+    console.log(`   Retrieved ${allGaiaStars.length} Gaia DR3 stars for CCD ${ccdName} (PM-propagated from J2016.0 to each epoch).`);
+    const ccdMidMjd = ccdFrames.map((f) => f.exp.mjd).sort((a, b) => a - b)[ccdFrames.length >> 1];
 
     // Query SkyBoT ONCE per night for the entire CCD (sr=0.25 deg) instead of 8x per tile!
-    const ccdNightMjds = [...new Set(ccdFrames.map((f) => Math.floor(f.exp.mjd)))].map(
-      (n) => ccdFrames.find((f) => Math.floor(f.exp.mjd) === n).exp.mjd
+    const ccdNightMjds = [...new Set(ccdFrames.map((f) => nightKey(f.exp.mjd)))].map(
+      (n) => ccdFrames.find((f) => nightKey(f.exp.mjd) === n).exp.mjd
     );
     const ccdSkybot = [];
     for (const nm of ccdNightMjds) {
       const objs = await querySkyBoT(ccdCenterRa, ccdCenterDec, nm, 0.25);
-      ccdSkybot.push({ mjd: nm, objects: objs });
-      for (const o of objs) uniqueSkybot.set(o.name, o);
+      if (objs === null) console.log(`   ✗ SkyBoT query FAILED for MJD ${nm.toFixed(4)} — detections in this CCD will be UNVERIFIED_QUERY_FAILED.`);
+      ccdSkybot.push({ mjd: nm, objects: objs || [], skybotFailed: objs === null });
+      for (const o of objs || []) uniqueSkybot.set(o.name, o);
     }
     console.log(`   Retrieved SkyBoT for CCD ${ccdName} across ${ccdNightMjds.length} nights (${ccdSkybot.reduce((a, n) => a + n.objects.length, 0)} epoch entries).`);
 
@@ -880,13 +972,18 @@ async function main() {
       console.log(`\n--- Tile ${t.tileId} (${ti + 1}/${activeTilePlan.length} of ${ccdName}): RA=${t.ra}, Dec=${t.dec} ---`);
 
       const tileGaia = allGaiaStars.filter((s) => Math.hypot((s.ra - t.ra) * cosD, s.dec - t.dec) <= 0.055);
-      fs.writeFileSync(path.join(tDir, "gaia_dr4_wild.json"), JSON.stringify({ stars: tileGaia }));
+      // File name kept for wild_scan_run compatibility; contents are Gaia DR3 propagated to the median frame epoch.
+      fs.writeFileSync(path.join(tDir, "gaia_dr4_wild.json"), JSON.stringify({ catalog: "gaiadr3", epochMjd: ccdMidMjd, stars: propagateGaia(tileGaia, ccdMidMjd) }));
 
       const filtersUsed = [...new Set(ccdFrames.map((f) => f.exp.filter))];
       const stacksMap = {};
+      const stackSkips = [];
       for (const flt of filtersUsed) {
         const st = await fetchLSDR10Stack(t.ra, t.dec, SIZE_PX, flt);
-        if (st) {
+        if (st.error) {
+          console.log(`   ✗ No LS-DR10 template for ${flt}: ${st.error}`);
+          stackSkips.push({ filter: flt, reason: st.error });
+        } else {
           // Guard against negative background holes/defects in LS-DR10 stacks (which invert into fake positive peaks!)
           const sample = [];
           for (let k = 0; k < st.data.length; k += 17) if (Number.isFinite(st.data[k])) sample.push(st.data[k]);
@@ -904,6 +1001,7 @@ async function main() {
             CRPIX1: SIZE_PX / 2 + 0.5, CRPIX2: SIZE_PX / 2 + 0.5,
             CDELT1: -0.25 / 3600, CDELT2: 0.25 / 3600, PC001001: 1.0, PC002002: 1.0,
             FILTER: flt, SURVEY: "LS-DR10",
+            MAGZERO: 22.5, BUNIT: "nanomaggy", // LS-DR10 coadds are nanomaggies: AB zeropoint 22.5 by definition
           });
           stacksMap[flt] = fname;
         }
@@ -927,7 +1025,7 @@ async function main() {
         if (Number.isFinite(fits.header.MAGZERO)) warpCards.MAGZERO = fits.header.MAGZERO;
         if (Number.isFinite(fits.header.FWHM)) warpCards.FWHM = fits.header.FWHM;
         const bytes = writeFITS(path.join(tDir, fname), SIZE_PX, SIZE_PX, rep.data, warpCards);
-        if (!bestAstrom) bestAstrom = verifyAstrometryAndDepth(rep.data, SIZE_PX, SIZE_PX, t.ra, t.dec, tileGaia);
+        if (!bestAstrom || bestAstrom.depth5Sigma === null) bestAstrom = verifyAstrometryAndDepth(rep.data, SIZE_PX, SIZE_PX, t.ra, t.dec, propagateGaia(tileGaia, exp.mjd));
         const warpRec = {
           index: warps.length, filter: exp.filter, mjd: exp.mjd, exptime: exp.exptime,
           file: fname, bytes, md5: exp.md5, archiveFilename: exp.filename, hduIdx, ccdName,
@@ -937,9 +1035,18 @@ async function main() {
         warps.push(warpRec);
       }
 
+      if (warps.length === 0) {
+        const reason = stackSkips.length ? stackSkips.map((x) => `${x.filter}: ${x.reason}`).join("; ") : "no warp with >= 70% overlap";
+        console.log(`   Skipping tile ${t.tileId}: ${reason}`);
+        tileSummaries.push({ tileId: t.tileId, ccdName, ra: t.ra, dec: t.dec, framesUsed: 0, depth5Sigma: null, skipped: reason, orbitsTested: { scanA: 0, scanB: 0, scanC: 0, total: 0 }, blindDetections: 0 });
+        if (!KEEP_FITS) for (const f of fs.readdirSync(tDir)) if (f.endsWith(".fits")) fs.unlinkSync(path.join(tDir, f));
+        continue;
+      }
+
       // Filter pre-fetched CCD SkyBoT entries to within 0.07 deg of this tile!
       const skybot = ccdSkybot.map((n) => ({
         mjd: n.mjd,
+        skybotFailed: n.skybotFailed,
         objects: n.objects.filter((o) => Math.hypot((o.raDeg - t.ra) * cosD, o.decDeg - t.dec) <= 0.07),
       }));
 
@@ -948,11 +1055,12 @@ async function main() {
         observatoryCode: "W84",
         ccdName,
         hduIdx,
-        depth5Sigma: bestAstrom?.depth5Sigma || 23.8,
+        depth5Sigma: bestAstrom?.depth5Sigma ?? null, // null = not measured (no Gaia matches)
         astrometryCheck: bestAstrom,
         target: { ra: t.ra, dec: t.dec, sizePx: SIZE_PX, sizeArcmin: 4 },
         warps,
         stacks: stacksMap,
+        stackSkips,
         skybot,
       };
       fs.writeFileSync(path.join(tDir, "wild_manifest.json"), JSON.stringify(manifest, null, 2));
@@ -960,12 +1068,12 @@ async function main() {
 
       const scanArgs = [path.join(__dirname, "wild_scan_run.mjs"), `--dir=${tDir}`, `--out=${tDir}`, `--outfile=wild_scan_results.json`];
       if (SELF_TEST_ONLY) scanArgs.push("--self-test");
+      const tSpawn = Date.now();
       spawnSync(process.execPath, scanArgs, { stdio: "inherit" });
 
-      const tileResPath = path.join(tDir, "wild_scan_results.json");
       let tileOrbits = 0, tileScanB = 0, tileScanC = 0, tileDets = [];
-      if (fs.existsSync(tileResPath)) {
-        const tr = JSON.parse(fs.readFileSync(tileResPath, "utf8"));
+      const tr = readScanResult(tDir, "wild_scan_results.json", SELF_TEST_ONLY, tSpawn);
+      if (tr) {
         tileScanB = tr.orbitsTested?.scanB || 0;
         tileScanC = tr.orbitsTested?.scanC || 0;
         tileOrbits = tr.orbitsTested?.total || (tileScanB + tileScanC);
@@ -977,6 +1085,7 @@ async function main() {
           ...(tr.detections?.scanB_kbo || []),
           ...(tr.detections?.scanC_extreme_p9 || []),
         ].map((d) => ({ ...d, tileId: t.tileId, ccdName, hduIdx }));
+        tileDets = markSkybotUnverified(tileDets, skybot);
         allBlindDetections.push(...tileDets);
       }
 
@@ -986,8 +1095,8 @@ async function main() {
         ra: t.ra,
         dec: t.dec,
         framesUsed: warps.length,
-        depth5Sigma: bestAstrom?.depth5Sigma || null,
-        astrometryArcsec: bestAstrom?.medianAstromErrArcsec || null,
+        depth5Sigma: bestAstrom?.depth5Sigma ?? null,
+        astrometryArcsec: bestAstrom?.medianAstromErrArcsec ?? null,
         orbitsTested: { scanA: 0, scanB: tileScanB, scanC: tileScanC, total: tileOrbits },
         blindDetections: tileDets.length,
       });
@@ -1058,7 +1167,9 @@ async function main() {
   console.log(`Saved: ${outJson}\nSaved: ${outSvg}`);
 }
 
-main().catch((e) => {
-  console.error("FATAL:", e);
-  process.exit(1);
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((e) => {
+    console.error("FATAL:", e);
+    process.exit(1);
+  });
+}

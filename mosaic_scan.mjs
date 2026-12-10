@@ -19,6 +19,7 @@ function parseArgs() {
   const args = { flags: new Set() };
   for (const a of process.argv.slice(2)) {
     if (a === "--include-asteroids") args.flags.add("includeAsteroids");
+    else if (a === "--null-test") args.flags.add("nullTest");
     else {
       const m = a.match(/^--([^=]+)=(.*)$/);
       if (m) args[m[1]] = m[2];
@@ -28,6 +29,7 @@ function parseArgs() {
 }
 const CLI = parseArgs();
 const INCLUDE_ASTEROIDS = CLI.flags.has("includeAsteroids");
+const NULL_TEST = CLI.flags.has("nullTest");
 const SURVEY = (CLI.survey || "ps1").toLowerCase(); // "ps1" or "decam"
 const FETCH_SCRIPT = SURVEY === "decam" ? "decam_scan_fetch.mjs" : "wild_scan_fetch.mjs";
 const SURVEY_LABEL = SURVEY === "decam" ? "DECam 4m (NSC DR2)" : "Pan-STARRS1";
@@ -35,6 +37,15 @@ const CENTER_RA = CLI.ra !== undefined ? Number(CLI.ra) : 85.0;
 const CENTER_DEC = CLI.dec !== undefined ? Number(CLI.dec) : 23.35;
 const GRID_N = CLI.grid !== undefined ? Number(CLI.grid) : 3;
 const STEP_ARCMIN = 3.8; // 4.0' tiles spaced by 3.8' -> 12" overlap, zero gaps!
+// ponytail: per-tile area counted as STEP^2 (overlap-free share); outer-edge strips (0.1' wide) are ignored.
+const TILE_AREA_DEG2 = (STEP_ARCMIN / 60) ** 2;
+const skybotStatusLabel = (d) => (d.skybot?.status === "KNOWN_MPC" ? "KNOWN" : d.skybot?.status === "UNVERIFIED_QUERY_FAILED" ? "UNVERIFIED" : "UNK");
+// Merge detections of the same object found in two overlapping tiles: within 2" at the same epoch (|dMJD| < 0.001 d).
+function isDuplicateDetection(a, b) {
+  if (Math.abs((a.mjdRef ?? 0) - (b.mjdRef ?? 0)) > 0.001) return false;
+  const cosD = Math.cos((a.dec * Math.PI) / 180);
+  return Math.hypot((a.ra - b.ra) * cosD, a.dec - b.dec) * 3600 <= 2.0;
+}
 const PREFIX = CLI.prefix || "mosaic";
 const WORK_DIR = CLI.workdir ? path.resolve(CLI.workdir) : path.join(__dirname, CLI.prefix ? `data_${PREFIX}` : "data_mosaic");
 const OUT_DIR = CLI.out ? path.resolve(CLI.out) : (process.env.PLANET9_OUT_DIR || path.join(__dirname, "results"));
@@ -124,7 +135,7 @@ function generateMosaicSVG(tiles, gaiaStars, allKnownChecks, allBlindDetections)
   const map = { x: 60, y: 90, w: 560, h: 560 };
   const spanArcmin = GRID_N * STEP_ARCMIN + 0.2;
   const halfArcmin = (spanArcmin + 1.0) / 2;
-  const areaDeg2 = ((spanArcmin / 60) ** 2).toFixed(3);
+  const areaDeg2 = (tiles.filter((t) => t.scanBRan || t.scanCRan).length * TILE_AREA_DEG2).toFixed(4);
   const cosD = Math.cos((CENTER_DEC * Math.PI) / 180);
   // Sky convention: East (+RA) LEFT, North (+Dec) UP
   const toX = (ra) => map.x + map.w / 2 - (((ra - CENTER_RA) * cosD * 60) / halfArcmin) * (map.w / 2);
@@ -173,8 +184,8 @@ function generateMosaicSVG(tiles, gaiaStars, allKnownChecks, allBlindDetections)
   const detMarkers = allBlindDetections
     .map((d) => {
       const sx = toX(d.ra), sy = toY(d.dec);
-      const isUnk = d.skybot?.status !== "KNOWN_MPC";
-      const col = isUnk ? "#f97316" : "#22c55e";
+      const st = skybotStatusLabel(d);
+      const col = st === "UNK" ? "#f97316" : st === "UNVERIFIED" ? "#eab308" : "#22c55e";
       return `
         <circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="7" fill="none" stroke="${col}" stroke-width="2.2"/>
         <text x="${(sx + 9).toFixed(1)}" y="${(sy - 4).toFixed(1)}" fill="${col}" font-size="10" font-weight="700">${esc(d.label)}</text>
@@ -185,19 +196,20 @@ function generateMosaicSVG(tiles, gaiaStars, allKnownChecks, allBlindDetections)
   // Summary panel on the right
   const totalOrbits = tiles.reduce((a, t) => a + (t.orbitsTested?.total || 0), 0);
   const totalGhosts = tiles.reduce((a, t) => a + (t.ghostsRejectedA || 0), 0);
-  const totalUnknown = allBlindDetections.filter((d) => d.skybot?.status !== "KNOWN_MPC").length;
+  const totalUnknown = allBlindDetections.filter((d) => skybotStatusLabel(d) === "UNK").length;
+  const totalUnverified = allBlindDetections.filter((d) => skybotStatusLabel(d) === "UNVERIFIED").length;
   const totalKnownRecovered = allBlindDetections.filter((d) => d.skybot?.status === "KNOWN_MPC").length;
 
   const listItems = allBlindDetections.slice(0, 12).map((d, i) => {
     const y = 395 + i * 24;
-    const isUnk = d.skybot?.status !== "KNOWN_MPC";
-    const col = isUnk ? "#fb923c" : "#86efac";
+    const st = skybotStatusLabel(d);
+    const col = st === "UNK" ? "#fb923c" : st === "UNVERIFIED" ? "#facc15" : "#86efac";
     return `<text x="665" y="${y}" fill="${col}" font-size="11">${esc(d.tileId)} | ${esc(d.label)} | SNR=${d.snr}σ (r~${d.approxRmag})</text>`;
   }).join("");
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
   <rect width="${W}" height="${H}" fill="#0f172a"/>
-  <text x="${W / 2}" y="34" text-anchor="middle" fill="#f8fafc" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700">${GRID_N}×${GRID_N} Ecliptic Blind Mosaic Scan (${spanArcmin.toFixed(1)}' × ${spanArcmin.toFixed(1)}' = ${areaDeg2} deg²)</text>
+  <text x="${W / 2}" y="34" text-anchor="middle" fill="#f8fafc" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700">${GRID_N}×${GRID_N} Ecliptic Blind Mosaic Scan (${spanArcmin.toFixed(1)}' × ${spanArcmin.toFixed(1)}' footprint, ${areaDeg2} deg² actually scanned)</text>
   <text x="${W / 2}" y="55" text-anchor="middle" fill="#94a3b8" font-family="Segoe UI, Arial, sans-serif" font-size="12.5">Center: RA = ${CENTER_RA.toFixed(2)}°, Dec = ${CENTER_DEC >= 0 ? "+" : ""}${CENTER_DEC.toFixed(2)}° | Mode: ${INCLUDE_ASTEROIDS ? "All Ranges (A+B+C)" : "Outer Solar System v3 (D >= 30 AU)"} | ${SURVEY_LABEL} + Gaia DR4 + SkyBoT</text>
 
   <!-- Sky Map -->
@@ -217,7 +229,7 @@ function generateMosaicSVG(tiles, gaiaStars, allKnownChecks, allBlindDetections)
   <text x="665" y="220" fill="#cbd5e1" font-size="12">SkyBoT known bodies in tiles: ${allKnownChecks.length}</text>
   <text x="665" y="244" fill="#cbd5e1" font-size="12">Optical ghosts auto-rejected: ${totalGhosts}</text>
   <text x="665" y="276" fill="#22c55e" font-size="13" font-weight="700">Blind KNOWN MPC recoveries: ${totalKnownRecovered}</text>
-  <text x="665" y="300" fill="#f97316" font-size="13" font-weight="700">Blind POTENTIALLY UNKNOWN: ${totalUnknown}</text>
+  <text x="665" y="300" fill="#f97316" font-size="13" font-weight="700">Blind POTENTIALLY UNKNOWN: ${totalUnknown} | UNVERIFIED (SkyBoT failed): ${totalUnverified}</text>
 
   <line x1="665" y1="322" x2="985" y2="322" stroke="#334155"/>
   <text x="665" y="346" fill="#f1f5f9" font-size="12.5" font-weight="600">Legend</text>
@@ -225,6 +237,23 @@ function generateMosaicSVG(tiles, gaiaStars, allKnownChecks, allBlindDetections)
   <circle cx="673" cy="380" r="4.5" fill="none" stroke="#38bdf8" stroke-width="1.5"/><text x="685" y="384" fill="#94a3b8" font-size="11">Known SkyBoT Solar System body</text>
   ${listItems || '<text x="665" y="420" fill="#94a3b8" font-size="11.5">Clean background — 0 unvetted artifacts!</text>'}
 </svg>`;
+}
+
+// Area only from tiles that were actually scanned; Scan C vs B-only reported separately, plus Scan C completeness.
+function areaAndCoverage(tiles) {
+  const c = tiles.filter((t) => t.scanCRan);
+  const bOnly = tiles.filter((t) => t.scanBRan && !t.scanCRan);
+  const nulls = tiles.filter((t) => t.nullTest);
+  return {
+    footprintDeg2: Number((((GRID_N * STEP_ARCMIN + 0.2) / 60) ** 2).toFixed(4)),
+    areaDeg2: Number(((c.length + bOnly.length) * TILE_AREA_DEG2).toFixed(4)),
+    areaDeg2ScanC: Number((c.length * TILE_AREA_DEG2).toFixed(4)),
+    areaDeg2ScanBOnly: Number((bOnly.length * TILE_AREA_DEG2).toFixed(4)),
+    tilesFailed: tiles.filter((t) => t.error).map((t) => t.id),
+    tilesScanCComplete: c.filter((t) => t.coverageC?.complete).map((t) => t.id),
+    tilesScanCIncomplete: tiles.filter((t) => !t.error && !t.coverageC?.complete).map((t) => ({ id: t.id, reason: t.coverageC?.reason || "no Scan C coverage", dMin: t.coverageC?.dMin ?? null })),
+    nullTest: nulls.length ? { tiles: nulls.length, nPeaks: nulls.reduce((a, t) => a + t.nullTest.nPeaks, 0), seeds: [...new Set(nulls.map((t) => t.nullTest.seed))] } : null,
+  };
 }
 
 async function main() {
@@ -271,6 +300,8 @@ async function main() {
       // 2. Run blind scan (Outer Solar System D >= 30 AU by default; add --include-asteroids for MBAs/Trojans)
       const runArgs = [`--dir=${tileDir}`, `--out=${WORK_DIR}`, `--outfile=${outFile}`];
       if (INCLUDE_ASTEROIDS) runArgs.push("--include-asteroids");
+      if (NULL_TEST) runArgs.push("--null-test");
+      if (CLI["max-trials-c"] !== undefined) runArgs.push(`--max-trials-c=${CLI["max-trials-c"]}`);
       runNode("wild_scan_run.mjs", runArgs);
 
       const tileRes = JSON.parse(fs.readFileSync(path.join(WORK_DIR, outFile), "utf8"));
@@ -292,11 +323,19 @@ async function main() {
         ...tileRes.detections.scanB_kbo,
         ...tileRes.detections.scanC_extreme_p9,
       ];
+      let mergedDups = 0;
       for (const d of dets) {
-        const label = d.skybot?.status === "KNOWN_MPC"
+        const st = skybotStatusLabel(d);
+        const label = st === "KNOWN"
           ? `KNOWN:${d.skybot.match.name}`
-          : `UNK:${d.scan === "SCAN_A_FAST" ? "FAST" : (d.distAU + "AU")}`;
-        allBlindDetections.push({ tileId: tile.id, label, ...d });
+          : `${st}:${d.scan === "SCAN_A_FAST" ? "FAST" : (d.distAU + "AU")}`;
+        const rec = { tileId: tile.id, label, ...d };
+        const dupIdx = allBlindDetections.findIndex((o) => isDuplicateDetection(o, rec));
+        if (dupIdx < 0) { allBlindDetections.push(rec); continue; }
+        mergedDups++;
+        const o = allBlindDetections[dupIdx];
+        const keep = (rec.looSnr ?? 0) > (o.looSnr ?? 0) ? rec : o;
+        allBlindDetections[dupIdx] = { ...keep, alsoInTiles: [...new Set([...(o.alsoInTiles || []), o.tileId, rec.tileId])].filter((t) => t !== keep.tileId) };
       }
 
       // 3. Clean up heavy .fits files immediately (keeps JSON manifests & results tiny!)
@@ -309,6 +348,11 @@ async function main() {
         dec: tile.dec,
         framesUsed: tileRes.framesUsed,
         orbitsTested: tileRes.orbitsTested,
+        scanBRan: (tileRes.orbitsTested?.scanB || 0) > 0,
+        scanCRan: (tileRes.orbitsTested?.scanC || 0) > 0,
+        coverageC: tileRes.coverage?.scanC || null,
+        nullTest: tileRes.nullTest || null,
+        mergedOverlapDuplicates: mergedDups,
         ghostsRejectedA: tileRes.ghostsRejectedA,
         skybotInFrameCount: tileRes.skybotInFrameChecks.length,
         totalBlindDetections: dets.length,
@@ -319,7 +363,8 @@ async function main() {
         `   Done in ${dtSec}s | frames=${tileRes.framesUsed} | orbits=${tileRes.orbitsTested.total} | ghosts_rej=${tileRes.ghostsRejectedA} | blind_dets=${dets.length} | SkyBoT_in_frame=${tileRes.skybotInFrameChecks.length} | freed ${freedMB} MB`
       );
       dets.forEach((d) => {
-        const tag = d.skybot?.status === "KNOWN_MPC" ? `KNOWN ${d.skybot.match.name}` : "*** UNKNOWN ***";
+        const st = skybotStatusLabel(d);
+        const tag = st === "KNOWN" ? `KNOWN ${d.skybot.match.name}` : st === "UNVERIFIED" ? "UNVERIFIED (SkyBoT query failed)" : "*** UNKNOWN ***";
         console.log(`     >>> [${d.scan}] ${tag} | RA=${d.ra}, Dec=${d.dec} | SNR=${d.snr}s (LOO=${d.looSnr}s) | r~${d.approxRmag}`);
       });
 
@@ -328,7 +373,7 @@ async function main() {
         generatedAt: new Date().toISOString(),
         center: { ra: CENTER_RA, dec: CENTER_DEC },
         grid: `${GRID_N}x${GRID_N}`,
-        areaDeg2: Number((((GRID_N * STEP_ARCMIN + 0.2) / 60) ** 2).toFixed(4)),
+        ...areaAndCoverage(tileSummaries),
         tilesCompleted: tileSummaries.length,
         totalOrbitsTested: tileSummaries.reduce((a, t) => a + (t.orbitsTested?.total || 0), 0),
         totalGhostsRejected: tileSummaries.reduce((a, t) => a + (t.ghostsRejectedA || 0), 0),
@@ -349,7 +394,10 @@ async function main() {
 
   const totalMin = ((Date.now() - t0) / 60000).toFixed(1);
   console.log(`\n=== ${GRID_N}x${GRID_N} MOSAIC SCAN COMPLETE in ${totalMin} min! ===`);
+  const ac = areaAndCoverage(tileSummaries);
   console.log(`Total blind detections: ${allBlindDetections.length} | Known SkyBoT bodies across mosaic: ${allKnownInFrame.length}`);
+  console.log(`Scanned area: ${ac.areaDeg2} deg² (Scan C ${ac.areaDeg2ScanC}, B-only ${ac.areaDeg2ScanBOnly}) of ${ac.footprintDeg2} deg² footprint | failed tiles: ${ac.tilesFailed.length} | Scan C complete: ${ac.tilesScanCComplete.length}, incomplete: ${ac.tilesScanCIncomplete.length}`);
+  if (ac.nullTest) console.log(`Null test (shuffled epochs): ${ac.nullTest.nPeaks} false-alarm peaks over ${ac.nullTest.tiles} tiles`);
   console.log(`Catalog & Sky Map saved to: ${path.join(OUT_DIR, `${PREFIX}_catalog.json`)} & ${path.join(OUT_DIR, `${PREFIX}_sky_map.svg`)}`);
 }
 

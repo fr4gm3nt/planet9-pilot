@@ -69,6 +69,36 @@ function classifyCatalog(filename) {
   return { survey, version, prefix, isDECam, isCFHT, isRubin };
 }
 
+// Count vetting statuses of real (non-synthetic) tracks/detections straight from catalog JSON.
+export function countStatuses(items) {
+  const c = { total: 0, unknown: 0, unverified: 0, known: 0, mbaCrossLink: 0, notVetted: 0, other: 0 };
+  for (const it of items) {
+    if (it.synthetic) continue;
+    c.total++;
+    const st = it.skybot?.status || it.status || "";
+    if (st === "TRUE_UNKNOWN_CANDIDATE" || st === "UNKNOWN_CANDIDATE") c.unknown++;
+    else if (st === "UNVERIFIED_QUERY_FAILED") c.unverified++;
+    else if (/^(KNOWN_|CONFIRMED_KNOWN)/.test(st)) c.known++;
+    else if (st === "MBA_CROSS_LINK") c.mbaCrossLink++;
+    else if (!st) c.notVetted++;
+    else c.other++;
+  }
+  return c;
+}
+
+export function farText(nullTest) {
+  return nullTest && Number.isFinite(nullTest.nTracks) ? `FAR: ${nullTest.nTracks} null-test tracks` : "FAR: not measured";
+}
+
+export function summarizeCounts(sc, nullTest) {
+  if (sc.total === 0) return `0 detections; ${farText(nullTest)}`;
+  const parts = [`${sc.unknown} unknown`, `${sc.known} known`, `${sc.unverified} unverified (query failed)`];
+  if (sc.mbaCrossLink) parts.push(`${sc.mbaCrossLink} MBA x-link`);
+  if (sc.notVetted) parts.push(`${sc.notVetted} not vetted`);
+  if (sc.other) parts.push(`${sc.other} other`);
+  return `${parts.join(", ")}; ${farText(nullTest)}`;
+}
+
 function loadFollowupStats(prefix) {
   const fp = path.join(RESULTS_DIR, `followup_${prefix.replace(/^mosaic_/, "")}.json`);
   const fp2 = path.join(RESULTS_DIR, `followup_${prefix}.json`);
@@ -107,15 +137,15 @@ function generateLedgerSVG(ledger) {
       col: "#a78bfa",
     },
     {
-      label: "Clean Engine Purity (v3–v6.1)",
-      val: "0 False Alarms",
-      sub: `${ledger.totals.cleanEngineOrbits.toLocaleString()} clean orbits + ${ledger.totals.uniqueAreaRubin.toFixed(1)} deg² Rubin v6.1 (100% pure)`,
-      col: "#22c55e",
+      label: "False-Alarm Rate (null tests)",
+      val: ledger.totals.nullTestCatalogs > 0 ? `${ledger.totals.nullTestTracks} null tracks` : "FAR: not measured",
+      sub: `${ledger.totals.nullTestCatalogs}/${ledger.totals.campaigns} catalogs with a time-scrambled null test`,
+      col: ledger.totals.nullTestCatalogs > 0 ? "#22c55e" : "#94a3b8",
     },
     {
-      label: "Blind Outer-SS Discoveries",
-      val: "9 Real KBOs",
-      sub: "6 known (Máni, 2013 GW136, 2015 TQ454, 2025 YC23, 2026 AB27/DS78) + 3 uncat!",
+      label: "Vetted Detections (from catalogs)",
+      val: `${ledger.totals.unknownCandidates} unknown / ${ledger.totals.knownRecovered} known`,
+      sub: `${ledger.totals.unverifiedQueryFailed} unverified (SkyBoT query failed) — not counted as discoveries`,
       col: "#f59e0b",
     },
   ];
@@ -197,29 +227,24 @@ function generateLedgerSVG(ledger) {
     return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}" fill="${col}" fill-opacity="0.75" stroke="#0f172a" stroke-width="1.2"/>`;
   }).join("");
 
-  // Key cluster labels on all-sky map
+  // Key cluster labels on all-sky map (region names only; results come from the catalogs, not from labels)
   const clusterLabels = [
-    { ra: 85.0, dec: 30.0, txt: "PS1 Galactic Anticenter (6 mosaics)", col: "#38bdf8" },
-    { ra: 65.1, dec: 12.2, txt: "DECam v5.2 Taurus-Orion (70t)", col: "#c084fc" },
-    { ra: 35.7, dec: -12.5, txt: "★ Rubin XMM-LSS 11 deg² (3 UNCAT KBOs + 2015 TQ454!)", col: "#fb7185" },
-    { ra: 150.1, dec: 10.5, txt: "★ Rubin COSMOS 11 deg² (3 KBOs: 2025 YC23, 2026 AB27/DS78)", col: "#fb7185" },
-    { ra: 186.0, dec: 16.5, txt: "Rubin Virgo 8.5 deg²", col: "#fb7185" },
-    { ra: 53.1, dec: -35.5, txt: "Rubin ECDFS 11 deg²", col: "#fb7185" },
+    { ra: 85.0, dec: 30.0, txt: "PS1 Galactic Anticenter", col: "#38bdf8" },
+    { ra: 65.1, dec: 12.2, txt: "DECam Taurus-Orion", col: "#c084fc" },
+    { ra: 35.7, dec: -12.5, txt: "Rubin XMM-LSS", col: "#fb7185" },
+    { ra: 150.1, dec: 10.5, txt: "Rubin COSMOS", col: "#fb7185" },
+    { ra: 186.0, dec: 16.5, txt: "Rubin Virgo", col: "#fb7185" },
+    { ra: 53.1, dec: -35.5, txt: "Rubin ECDFS", col: "#fb7185" },
     { ra: 58.9, dec: -55.0, txt: "Rubin EDFS-a", col: "#fda4af" },
     { ra: 14.0, dec: -50.0, txt: "Rubin ELAIS-S1", col: "#fda4af" },
-    { ra: 181.0, dec: -9.5, txt: "DECam 300s Virgo (7m) + Leo-Virgo v5.2", col: "#22c55e" },
-    { ra: 229.0, dec: -25.0, txt: "DECam v4 VR 240-900s (24.95m)", col: "#22c55e" },
-    { ra: 219.3, dec: -9.0, txt: "★ DECam Blind KBO 2013 GW136", col: "#f472b6" },
-    { ra: 272.4, dec: -15.5, txt: "★ PS1 Blind KBO (307261) Máni", col: "#f472b6" },
+    { ra: 181.0, dec: -9.5, txt: "DECam Virgo / Leo-Virgo", col: "#22c55e" },
+    { ra: 229.0, dec: -25.0, txt: "DECam v4 VR", col: "#22c55e" },
   ].map((l) => `<text x="${toX(l.ra).toFixed(1)}" y="${toY(l.dec).toFixed(1)}" text-anchor="middle" fill="${l.col}" font-size="10" font-weight="600">${esc(l.txt)}</text>`).join("");
 
-  // Blind live real-KBO benchmark star markers (PS1 Máni + DECam 2013 GW136 + Rubin XMM-LSS + Rubin COSMOS)
-  const kboStarMarkers = [
-    [272.44, -8.31],
-    [219.26, -14.90],
-    [35.12, -5.54],
-    [150.11, 2.21],
-  ].map(([ra, dec]) => `<circle cx="${toX(ra).toFixed(1)}" cy="${toY(dec).toFixed(1)}" r="4.8" fill="#f472b6" stroke="#ffffff" stroke-width="1.2"/>`).join("");
+  // Known KBOs recovered by our own (non-synthetic) Rubin tracks, positioned from the catalog
+  const kboStarMarkers = ledger.totals.skybotKBOs
+    .filter((k) => k.recovered && Number.isFinite(k.ra) && Number.isFinite(k.dec))
+    .map((k) => `<circle cx="${toX(k.ra).toFixed(1)}" cy="${toY(k.dec).toFixed(1)}" r="4.8" fill="#f472b6" stroke="#ffffff" stroke-width="1.2"/>`).join("");
 
   // Campaign Table
   const tableY = 535;
@@ -306,6 +331,8 @@ function main() {
   let cleanEngineOrbits = 0;
   let rubinAlertsScanned = 0;
   let rubinCleanOrphans = 0;
+  const statusTotals = { unknown: 0, unverified: 0, known: 0 };
+  let nullTestCatalogs = 0, nullTestTracks = 0;
 
   const addUniqueTile = (list, ra, dec) => {
     const cosD = Math.cos(dec * DEG);
@@ -316,6 +343,8 @@ function main() {
   for (const file of files) {
     const cat = JSON.parse(fs.readFileSync(path.join(RESULTS_DIR, file), "utf8"));
     const meta = classifyCatalog(file);
+    if (cat.selfTest) continue; // injected-track runs are never results
+    if (cat.nullTest && Number.isFinite(cat.nullTest.nTracks)) { nullTestCatalogs++; nullTestTracks += cat.nullTest.nTracks; }
 
     if (meta.isRubin) {
       const center = { ra: cat.field?.ra ?? 0, dec: cat.field?.dec ?? 0 };
@@ -343,24 +372,17 @@ function main() {
         }
       }
 
-      let vettingSummary = cands.length === 0 ? "Clean null (0 false alarms)" : `${cands.length} candidate(s)`;
-      if (nights === 0) vettingSummary = "No Rubin footprint yet (0 alerts)";
-      else if (meta.prefix === "rubin_v61_xmmlss_mega") {
-        vettingSummary = "3 UNCAT KBOs (10n/6n/4n, 35-42 AU) + known 2015 TQ454; 0 FAs!";
-      } else if (meta.prefix === "rubin_v61_cosmos_mega") {
-        vettingSummary = "3 real KBOs: 2025 YC23, 2026 AB27 (6n), 2026 DS78 (MPC); 0 FAs!";
-      } else if (meta.prefix === "rubin_v6_cosmos") {
-        vettingSummary = "Pilot (superseded by v6.1 11 deg² mega-scan)";
-      } else if (meta.version === "v6 (Pilot)" && ["rubin_v6_xmmlss", "rubin_v6_ecdfs", "rubin_v6_virgo2026"].includes(meta.prefix)) {
-        vettingSummary = "Pilot 0.79 deg² (superseded by v6.1 mega-scan)";
-      }
+      const sc = countStatuses(cands);
+      // ponytail: overlapping re-scans of the same field are counted per catalog (no cross-catalog track dedup).
+      statusTotals.unknown += sc.unknown; statusTotals.unverified += sc.unverified; statusTotals.known += sc.known;
+      const vettingSummary = nights === 0 ? "No Rubin footprint yet (0 alerts)" : summarizeCounts(sc, cat.nullTest);
 
       for (const c of cands) {
         if (c.skybot?.status === "CONFIRMED_KNOWN_KBO" && c.skybot?.match?.name) {
           const nm = c.skybot.match.name;
           uniqueSkyBoTNames.add(nm);
           if (!skybotKBOs.some((k) => k.name === nm)) {
-            skybotKBOs.push({ name: nm, objClass: c.skybot.match.objClass || "KBO", vMag: c.meanMag, helioDistAU: c.distAU, campaign: meta.prefix });
+            skybotKBOs.push({ name: nm, objClass: c.skybot.match.objClass || "KBO", vMag: c.meanMag, helioDistAU: c.distAU, campaign: meta.prefix, recovered: true, ra: c.raRef, dec: c.decRef });
           }
         }
       }
@@ -385,6 +407,8 @@ function main() {
         orbitsTested: Number(cat.stats?.pairsTested || 0),
         skybotObjects: 0,
         rawBlindDetections: cands.length,
+        statusCounts: sc,
+        nullTest: cat.nullTest ?? null,
         followup: null,
         vettingSummary,
       });
@@ -394,7 +418,10 @@ function main() {
     const tiles = cat.tiles || [];
     const activeTiles = tiles.filter((t) => (t.orbitsTested?.total || 0) > 0);
     const orbits = cat.totalOrbitsTested ?? tiles.reduce((a, t) => a + (t.orbitsTested?.total || 0), 0);
-    const rawDets = (cat.blindDetections || []).length;
+    const realDets = (cat.blindDetections || []).filter((d) => !d.synthetic);
+    const rawDets = realDets.length;
+    const sc = countStatuses(realDets);
+    statusTotals.unknown += sc.unknown; statusTotals.unverified += sc.unverified; statusTotals.known += sc.known;
     const skybot = cat.knownSkyBoTObjectsInMosaic || cat.skybotObjects || [];
     const ecl = icrsToEcliptic(cat.center.ra, cat.center.dec);
     const gal = icrsToGalactic(cat.center.ra, cat.center.dec);
@@ -421,27 +448,10 @@ function main() {
       }
     }
 
-    let vettingSummary = rawDets === 0 ? "Clean null (0 false alarms)" : "Needs follow-up";
-    if (meta.version === "v1") vettingSummary = "4 known MPC recovered (incl. 2010 VT164, 2015 RU325); v1 baseline";
-    else if (meta.prefix === "decam_v4_nox_orion_ra77p69") vettingSummary = "Audited: Orion diffuse knot N1 (empty N2-4), 0 real";
-    else if (meta.prefix === "decam_v5_2025_leovirgo300s_6ccd_ra168p68") vettingSummary = "Audited: UTC-midnight split on 1700-2577σ star wings (fixed!)";
-    else if (meta.prefix === "decam_v5_2025_taurus_hdu10_15") vettingSummary = "Audited on raw FITS: 0 real (neg. LS-DR10 sub / unmasked S15)";
-    else if (meta.prefix === "decam_v5_2025_taurus_hdu16_21") vettingSummary = "Audited: 0 real (unmasked Gaia-timeout S8 tile)";
-    else if (meta.prefix === "decam_v5_zone1_aries_ra47p14") vettingSummary = "v5.2 WCS-fixed: 40/48 tiles, 135.8k Scan C orbits, 0 FAs (clean null; FWHM=7.76px rejected)";
-    else if (meta.prefix === "decam_v5_2025_taurus_6ccd_ra65p08") vettingSummary = "v5.2 WCS-fixed: 37/48 tiles, 156.5k Scan C orbits; 5/5 audited on raw 2025 DECam 4x4 matrix (0 real; LS-DR10 neg-hole fixed)";
-    else if (meta.prefix === "decam_v5_zone2_taurus_ra65p63") vettingSummary = "Audited on raw S31: G=18.4 star wing on FWHM=6.78px frame (fixed!)";
-    else if (meta.prefix === "cfht_areaA_core_ra92p27") vettingSummary = "v2 WCS-fixed: Scan C + top-15 Scan B audited on raw N1-N3 (0 real; SkyBoT 2000 UR45 55σ)";
-    else if (meta.prefix === "cfht_areaA_core_ra92p27_S") vettingSummary = "v2 WCS-fixed S block: Scan C=0; all 59/59 Scan B audited on raw N3 + 3x3 matrix (0 real)";
-    else if (meta.prefix === "cfht_areaA_taurus_ra78p06") vettingSummary = "v2 WCS-fixed: Scan C=0, 2 Scan B rejected by 4x4 static matrix (0 real; SkyBoT 2010 VB251 20σ)";
-    else if (meta.prefix === "cfht_areaA_taurus_ra78p06_S") vettingSummary = "v2 WCS-fixed S block: Scan C=0, 3/3 Scan B rejected by 4x4 static matrix (0 real; SkyBoT V=24.7!)";
-    else if (meta.prefix === "cfht_areaA_core_ra92p27_N") vettingSummary = "v2 WCS-fixed N block: Scan C=0; all 51/51 Scan B audited on raw N3 + 3x3 matrix (0 real; SkyBoT 64σ)";
-    else if (meta.prefix === "cfht_areaA_taurus_ra78p06_N") vettingSummary = "v2 WCS-fixed N block: Scan C=0, 7/7 Scan B rejected by 4x4 static matrix (0 real; SkyBoT 46σ)";
-    else if (meta.prefix === "cfht_areaA_gem_ra97p85") vettingSummary = "Audited on 3 raw CFHT nights (+0.3/-0.2/-0.9σ empty sky; 1.48\" 2009 WCS jitter)";
-    else if (fu) {
+    let vettingSummary = summarizeCounts(sc, cat.nullTest);
+    if (fu) {
       const parts = Object.entries(fu.counts).map(([k, v]) => `${v}× ${k.replace(/_/g, " ")}`);
-      vettingSummary = parts.join(", ");
-    } else if (rawDets > 0 && meta.prefix === "decam_v3_ra180p40") {
-      vettingSummary = "v3 single-ref galaxy leaks (fixed in v4 LS-DR10!)";
+      vettingSummary += ` | follow-up: ${parts.join(", ")}`;
     }
 
     campaigns.push({
@@ -461,6 +471,8 @@ function main() {
       orbitsTested: orbits,
       skybotObjects: skybot.length,
       rawBlindDetections: rawDets,
+      statusCounts: sc,
+      nullTest: cat.nullTest ?? null,
       followup: fu,
       vettingSummary,
     });
@@ -495,7 +507,11 @@ function main() {
       rubinCleanOrphans,
       totalOrbitsTested,
       cleanEngineOrbits,
-      cleanEngineConfirmedFalseAlarms: 0,
+      unknownCandidates: statusTotals.unknown,
+      unverifiedQueryFailed: statusTotals.unverified,
+      knownRecovered: statusTotals.known,
+      nullTestCatalogs,
+      nullTestTracks: nullTestCatalogs > 0 ? nullTestTracks : null, // null = FAR not measured
       uniqueSkyBoTBodies: uniqueSkyBoTNames.size,
       skybotKBOs,
     },
@@ -517,4 +533,4 @@ function main() {
   console.log(`Saved ledger JSON:         ${outJson}`);
 }
 
-main();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

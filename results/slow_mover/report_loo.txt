@@ -1,0 +1,105 @@
+r=23.5 template=loo gates=default (169 s)
+   D=480 AU arc=16.8" -> YES recD=484.2 SNR=27.08 LOO=25.35
+   D=750 AU arc=11" -> YES recD=745.5 SNR=29.83 LOO=28.15
+   D=850 AU arc=9.9" -> YES recD=838 SNR=30.74 LOO=28.94
+   D=900 AU arc=9.3" -> YES recD=900 SNR=28.5 LOO=26.92
+r=23.5 template=hunter gates=default (165 s)
+   D=480 AU arc=16.8" -> YES recD=484.2 SNR=23.93 LOO=22.39
+   D=750 AU arc=11" -> YES recD=745.5 SNR=27.48 LOO=25.83
+   D=850 AU arc=9.9" -> YES recD=838 SNR=27.43 LOO=25.52
+   D=900 AU arc=9.3" -> YES recD=900 SNR=26.02 LOO=24.53
+r=23.5 template=oracle gates=default (166 s)
+   D=480 AU arc=16.8" -> YES recD=492 SNR=29.85 LOO=28.16
+   D=750 AU arc=11" -> YES recD=745.5 SNR=31.96 LOO=30.18
+   D=850 AU arc=9.9" -> YES recD=838 SNR=31.84 LOO=29.86
+   D=900 AU arc=9.3" -> YES recD=900 SNR=31.24 LOO=29.5
+r=24 template=loo gates=default (160 s)
+   D=480 AU arc=16.8" -> YES recD=484.2 SNR=16.58 LOO=15.33
+   D=750 AU arc=11" -> YES recD=754.7 SNR=19.23 LOO=18.01
+   D=850 AU arc=9.9" -> YES recD=826.6 SNR=20.09 LOO=18.84
+   D=900 AU arc=9.3" -> YES recD=900 SNR=17.99 LOO=16.88
+r=24 template=hunter gates=default (156 s)
+   D=480 AU arc=16.8" -> YES recD=484.2 SNR=13.53 LOO=12.51
+   D=750 AU arc=11" -> YES recD=764.2 SNR=16.38 LOO=15.24
+   D=850 AU arc=9.9" -> YES recD=826.6 SNR=17.86 LOO=16.54
+   D=900 AU arc=9.3" -> YES recD=900 SNR=15.18 LOO=14.18
+r=24 template=oracle gates=default (158 s)
+   D=480 AU arc=16.8" -> YES recD=484.2 SNR=18.34 LOO=17.17
+   D=750 AU arc=11" -> YES recD=754.7 SNR=20.34 LOO=19.08
+   D=850 AU arc=9.9" -> YES recD=838 SNR=21.63 LOO=20.26
+   D=900 AU arc=9.3" -> YES recD=900 SNR=19.75 LOO=18.53
+r=24.3 template=loo gates=default (159 s)
+   D=480 AU arc=16.8" -> YES recD=484.2 SNR=12.24 LOO=11.19
+   D=750 AU arc=11" -> YES recD=754.7 SNR=14.89 LOO=13.86
+   D=850 AU arc=9.9" -> YES recD=826.6 SNR=15.81 LOO=14.73
+   D=900 AU arc=9.3" -> YES recD=900 SNR=13.65 LOO=12.73
+r=24.3 template=hunter gates=default (157 s)
+   D=480 AU arc=16.8" -> no
+   D=750 AU arc=11" -> YES recD=764.2 SNR=12.12 LOO=11.19
+   D=850 AU arc=9.9" -> YES recD=826.6 SNR=13.69 LOO=12.64
+   D=900 AU arc=9.3" -> YES recD=900 SNR=11 LOO=10.02
+r=24.3 template=oracle gates=default (154 s)
+   D=480 AU arc=16.8" -> YES recD=484.2 SNR=13.6 LOO=12.65
+   D=750 AU arc=11" -> YES recD=754.7 SNR=15.59 LOO=14.53
+   D=850 AU arc=9.9" -> YES recD=838 SNR=16.84 LOO=15.69
+   D=900 AU arc=9.3" -> YES recD=900 SNR=15.17 LOO=14
+r=25 template=loo gates=default (156 s)
+   D=480 AU arc=16.8" -> no
+   D=750 AU arc=11" -> no
+   D=850 AU arc=9.9" -> no
+   D=900 AU arc=9.3" -> no
+r=25 template=hunter gates=default (153 s)
+   D=480 AU arc=16.8" -> no
+   D=750 AU arc=11" -> no
+   D=850 AU arc=9.9" -> no
+   D=900 AU arc=9.3" -> no
+r=25 template=oracle gates=default (154 s)
+   D=480 AU arc=16.8" -> no
+   D=750 AU arc=11" -> no
+   D=850 AU arc=9.9" -> no
+   D=900 AU arc=9.3" -> no
+r=25.3 template=loo gates=default (158 s)
+   D=480 AU arc=16.8" -> no
+   D=750 AU arc=11" -> no
+   D=850 AU arc=9.9" -> no
+   D=900 AU arc=9.3" -> no
+r=25.3 template=hunter gates=default (153 s)
+   D=480 AU arc=16.8" -> no
+   D=750 AU arc=11" -> no
+   D=850 AU arc=9.9" -> no
+   D=900 AU arc=9.3" -> no
+r=25.3 template=oracle gates=default (153 s)
+   D=480 AU arc=16.8" -> no
+   D=750 AU arc=11" -> no
+   D=850 AU arc=9.9" -> no
+   D=900 AU arc=9.3" -> no
+r=24.3 template=loo gates=B (159 s)
+   D=480 AU arc=16.8" -> YES recD=484.2 SNR=12.24 LOO=11.19
+   D=750 AU arc=11" -> YES recD=754.7 SNR=14.89 LOO=13.86
+   D=850 AU arc=9.9" -> YES recD=826.6 SNR=15.81 LOO=14.73
+   D=900 AU arc=9.3" -> YES recD=900 SNR=13.65 LOO=12.73
+r=24.3 template=hunter gates=B (161 s)
+   D=480 AU arc=16.8" -> YES recD=484.2 SNR=9.47 LOO=8.65
+   D=750 AU arc=11" -> YES recD=764.2 SNR=12.12 LOO=11.19
+   D=850 AU arc=9.9" -> YES recD=826.6 SNR=13.69 LOO=12.64
+   D=900 AU arc=9.3" -> YES recD=900 SNR=11 LOO=10.02
+r=24.6 template=loo gates=B (159 s)
+   D=480 AU arc=16.8" -> no
+   D=750 AU arc=11" -> YES recD=764.2 SNR=11.65 LOO=10.77
+   D=850 AU arc=9.9" -> YES recD=826.6 SNR=12.55 LOO=11.6
+   D=900 AU arc=9.3" -> YES recD=900 SNR=10.56 LOO=9.65
+r=24.6 template=hunter gates=B (156 s)
+   D=480 AU arc=16.8" -> no
+   D=750 AU arc=11" -> YES recD=764.2 SNR=8.89 LOO=8.14
+   D=850 AU arc=9.9" -> YES recD=826.6 SNR=10.72 LOO=9.8
+   D=900 AU arc=9.3" -> YES recD=900 SNR=7.96 LOO=7.08
+r=25 template=loo gates=B (157 s)
+   D=480 AU arc=16.8" -> no
+   D=750 AU arc=11" -> no
+   D=850 AU arc=9.9" -> YES recD=826.6 SNR=9.41 LOO=8.58
+   D=900 AU arc=9.3" -> no
+r=25 template=hunter gates=B (153 s)
+   D=480 AU arc=16.8" -> no
+   D=750 AU arc=11" -> no
+   D=850 AU arc=9.9" -> no
+   D=900 AU arc=9.3" -> no

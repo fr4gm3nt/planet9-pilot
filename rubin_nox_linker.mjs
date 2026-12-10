@@ -8,6 +8,7 @@
 //
 // Usage:
 //   node rubin_nox_linker.mjs --ra=150.12 --dec=2.21 --radius=1800 --prefix=rubin_v6_cosmos [--self-test]
+//     [--null-test [--null-only] [--seed=12345]]   time-scrambled false-alarm measurement (see runNullTest)
 
 import fs from "node:fs";
 import path from "node:path";
@@ -40,23 +41,52 @@ const DEEP_MODE = CLI.flags.has("deep");
 const MIN_SNR = CLI["min-snr"] ? Number(CLI["min-snr"]) : (DEEP_MODE ? 4.5 : 5.5);
 const MIN_REL = CLI["min-rel"] ? Number(CLI["min-rel"]) : (DEEP_MODE ? 0.50 : 0.65);
 const MIN_NIGHTS = CLI["min-nights"] ? Number(CLI["min-nights"]) : (DEEP_MODE ? 4 : 3);
+const NULL_TEST = CLI.flags.has("null-test") || CLI.flags.has("null-only");
+const NULL_ONLY = CLI.flags.has("null-only");
+const NULL_SEED = CLI.seed !== undefined ? Number(CLI.seed) : 12345;
 const INCLUDE_SSO = CLI.flags.has("include-sso"); // Optional: include known SSOs for live KBO benchmark!
 const GM_SUN_AU3_DAY2 = 2.959122082855911e-4; // Exact Gaussian gravitational constant k^2
 fs.mkdirSync(OUT_DIR, { recursive: true });
 
-// ======================== HIGH-PRECISION EARTH HELIOCENTRIC EPHEMERIS ========================
-function earthHelioICRS(mjd) {
+// ======================== EARTH HELIOCENTRIC EPHEMERIS (ICRS / J2000) ========================
+// Low-precision solar theory (~1e-4 AU). Fink RA/Dec are ICRS, so the solar longitude is referred to the
+// J2000 equinox (remove general precession 1.3969713 deg/century) and the fixed J2000 obliquity is used.
+export function earthHelioICRS(mjd) {
   const d = mjd - 51544.5; // days since J2000.0 (MJD 51544.5)
+  const T = d / 36525;
   const g = (357.52911 + 0.9856002817 * d) * DEG;
   const q = (280.46646 + 0.98564736 * d) * DEG;
-  const L = q + (1.914602 * Math.sin(g) + 0.019993 * Math.sin(2 * g) + 0.000289 * Math.sin(3 * g)) * DEG;
+  const L = q + (1.914602 * Math.sin(g) + 0.019993 * Math.sin(2 * g) + 0.000289 * Math.sin(3 * g)) * DEG - 1.3969713 * T * DEG;
   const R = 1.000140612 - 0.016708617 * Math.cos(g) - 0.000139589 * Math.cos(2 * g);
-  const eps = (23.439291 - 3.563e-7 * d) * DEG;
+  const eps = 23.4392911 * DEG;
   // Sun geocentric -> Earth heliocentric = -Sun!
   const xs = R * Math.cos(L);
   const ys = R * Math.sin(L) * Math.cos(eps);
   const zs = R * Math.sin(L) * Math.sin(eps);
   return [-xs, -ys, -zs];
+}
+
+// Rubin X05 (Cerro Pachon) WGS84 geodetic site -> geocentric vector in ICRS (AU), rotated by GMST.
+const X05 = { lonDeg: -70.7494, latDeg: -30.2446, hKm: 2.647 };
+const AU_KM = 149597870.7;
+export function siteGeocentricICRS(mjdTai, site = X05) {
+  const a = 6378.137, f = 1 / 298.257223563, e2 = f * (2 - f);
+  const phi = site.latDeg * DEG;
+  const N = a / Math.sqrt(1 - e2 * Math.sin(phi) ** 2);
+  const rxy = (N + site.hKm) * Math.cos(phi);
+  const z = (N * (1 - e2) + site.hKm) * Math.sin(phi);
+  // ponytail: UT1 ~ UTC = TAI - 37 s (DUT1 < 0.9 s ignored); site vector precession/nutation from J2000
+  // (~0.3 deg in RA by 2026 -> < 3e-7 AU) ignored.
+  const jdUt = mjdTai - 37 / 86400 + 2400000.5;
+  const gmst = (280.46061837 + 360.98564736629 * (jdUt - 2451545.0)) * DEG;
+  const th = gmst + site.lonDeg * DEG;
+  return [(rxy * Math.cos(th)) / AU_KM, (rxy * Math.sin(th)) / AU_KM, z / AU_KM];
+}
+
+// Topocentric observer (Rubin X05) heliocentric ICRS position (AU).
+export function observerHelioICRS(mjd) {
+  const e = earthHelioICRS(mjd), s = siteGeocentricICRS(mjd);
+  return [e[0] + s[0], e[1] + s[1], e[2] + s[2]];
 }
 
 function skyToUnit(raDeg, decDeg) {
@@ -84,7 +114,7 @@ function buildTangentBasis(ra0Deg, dec0Deg) {
 // Transform geocentric observation (ra, dec, mjd) -> heliocentric tangent plane (hx, hy) in arcsec at trial distance D!
 function geoToHelioTangent(raDeg, decDeg, mjd, D, basis) {
   const u = skyToUnit(raDeg, decDeg);
-  const e = earthHelioICRS(mjd);
+  const e = observerHelioICRS(mjd);
   const edotu = e[0] * u[0] + e[1] * u[1] + e[2] * u[2];
   const e2 = e[0] * e[0] + e[1] * e[1] + e[2] * e[2];
   const disc = edotu * edotu + D * D - e2;
@@ -110,7 +140,7 @@ function predictGeoSky(hx0, hy0, vx, vy, mjd0, D, mjd, basis) {
   const rz = basis.c0[2] + xi * basis.east[2] + eta * basis.north[2];
   const rn = Math.hypot(rx, ry, rz);
   const Hx = (D * rx) / rn, Hy = (D * ry) / rn, Hz = (D * rz) / rn;
-  const e = earthHelioICRS(mjd);
+  const e = observerHelioICRS(mjd);
   return unitToSky(Hx - e[0], Hy - e[1], Hz - e[2]);
 }
 
@@ -174,14 +204,30 @@ async function fetchRubinCutoutBase64(diaSourceId, kind = "Science") {
   }
 }
 
-async function querySkyBoTX05(ra, dec, mjd, srDeg = 0.03) {
+// Returns an array of objects (possibly empty = genuinely nothing known) or null on ANY failure
+// (HTTP error, network/timeout, SkyBoT error flag, unparseable body). Retries once.
+export async function querySkyBoTX05(ra, dec, mjd, srDeg = 0.03, retries = 1) {
+  for (let att = 0; att <= retries; att++) {
+    const res = await querySkyBoTX05Once(ra, dec, mjd, srDeg);
+    if (res) return res;
+    if (att < retries) await new Promise((r) => setTimeout(r, 500));
+  }
+  return null;
+}
+
+async function querySkyBoTX05Once(ra, dec, mjd, srDeg) {
+  // ponytail: -ep is given in the TAI MJD scale as-is (SkyBoT expects UTC/TT; 37-69 s offset is < 0.01" for TNOs).
   const url = `https://ssp.imcce.fr/webservices/skybot/api/conesearch.php?-ep=${(mjd + 2400000.5).toFixed(5)}&-ra=${ra.toFixed(5)}&-dec=${dec.toFixed(5)}&-sr=${srDeg}&-mime=text&-output=basic&-loc=X05`;
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 15000);
   try {
-    const ac = new AbortController();
-    const timer = setTimeout(() => ac.abort(), 15000);
     const r = await fetch(url, { signal: ac.signal });
-    const txt = r.ok ? await r.text() : "";
-    clearTimeout(timer);
+    if (!r.ok) return null;
+    const txt = await r.text();
+    // SkyBoT text header: "# Flag: N" with N=1 objects found, 0 none found, -1 error.
+    const flagM = txt.match(/^#\s*Flag\s*:\s*(-?\d+)/im);
+    if (!flagM || Number(flagM[1]) < 0) return null;
+    if (Number(flagM[1]) === 0) return [];
     const objs = [];
     for (const line of txt.split(/\r?\n/)) {
       if (!line || line.startsWith("#")) continue;
@@ -199,11 +245,35 @@ async function querySkyBoTX05(ra, dec, mjd, srDeg = 0.03) {
         helioDistAU: Number(p[11]),
       });
     }
+    if (objs.length === 0) return null; // Flag says objects found but none parsed -> unparseable
     objs.sort((a, b) => a.sepArcsec - b.sepArcsec);
     return objs;
   } catch {
-    return [];
+    return null;
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+// Cross-match every epoch of a track against SkyBoT. Any failed epoch query => UNVERIFIED_QUERY_FAILED.
+export async function skybotVetTrack(c, query = querySkyBoTX05) {
+  const epochMatches = [];
+  let failedEpochs = 0;
+  for (const ep of c.epochs) {
+    const sb = await query(ep.ra, ep.dec, ep.mjd, 0.015);
+    if (sb === null) { failedEpochs++; epochMatches.push(null); continue; }
+    epochMatches.push(sb.find((o) => o.sepArcsec <= 12.0) || null);
+  }
+  const matchedHits = epochMatches.filter(Boolean);
+  const uniqueNames = [...new Set(matchedHits.map((h) => h.name))];
+  const hasOuterMatch = matchedHits.some((h) => /KBO|TNO|SDO|Centaur|Detached/i.test(h.objClass || "") || h.helioDistAU >= 15);
+  const hasInnerMatch = matchedHits.some((h) => h.helioDistAU > 0 && h.helioDistAU < 10);
+  const base = { match: matchedHits[0] || null, matchedEpochs: matchedHits.length, failedEpochs, epochMatches };
+  if (failedEpochs > 0) return { status: "UNVERIFIED_QUERY_FAILED", ...base };
+  if (hasOuterMatch && uniqueNames.length === 1 && matchedHits.length >= 2) return { status: "CONFIRMED_KNOWN_KBO", ...base };
+  if (hasInnerMatch) return { status: "MBA_CROSS_LINK", ...base };
+  if (matchedHits.length > 0) return { status: "KNOWN_MPC", ...base };
+  return { status: "TRUE_UNKNOWN_CANDIDATE", ...base };
 }
 
 // ======================== ORPHAN FILTER & NIGHT DEDUPLICATION ========================
@@ -269,7 +339,7 @@ function filterCleanOrphans(rawAlerts) {
       id: sid,
       objId: String(a["r:diaObjectId"] || ""),
       ra, dec, mjd,
-      night: Math.floor(mjd - 0.72), // Chile daytime split!
+      night: nightKey(mjd), // local-noon split at Cerro Pachon
       band: String(a["r:band"] || "?"),
       snr: Number(snr.toFixed(1)),
       rel: Number(rel.toFixed(3)),
@@ -302,7 +372,7 @@ function fitCartesianKepler(pts, D) {
   const cart = [];
   for (const p of pts) {
     const u = skyToUnit(p.ra, p.dec);
-    const e = earthHelioICRS(p.mjd);
+    const e = observerHelioICRS(p.mjd);
     const edotu = e[0] * u[0] + e[1] * u[1] + e[2] * u[2];
     const e2 = e[0] * e[0] + e[1] * e[1] + e[2] * e[2];
     const disc = edotu * edotu + D * D - e2;
@@ -342,7 +412,7 @@ function fitCartesianKepler(pts, D) {
 
   const predictSky = (mjd) => {
     const dt = mjd - mjd0;
-    const e = earthHelioICRS(mjd);
+    const e = observerHelioICRS(mjd);
     const px = P0[0] + V0[0] * dt + 0.5 * acc[0] * dt * dt;
     const py = P0[1] + V0[1] * dt + 0.5 * acc[1] * dt * dt;
     const pz = P0[2] + V0[2] * dt + 0.5 * acc[2] * dt * dt;
@@ -412,6 +482,34 @@ function extendTrackletAllNights(seedEpochs, fit, nightMap) {
   }
   extended.sort((a, b) => a.mjd - b.mjd);
   return { epochs: extended, fit };
+}
+
+// A track touching ANY injected point is synthetic (a real+synthetic mix must never count as real).
+export function isSyntheticTrack(epochs) {
+  return epochs.some((x) => x.synthetic);
+}
+
+// Night label (integer, local-noon boundary at site longitude) for a TAI MJD.
+export function nightKey(mjd, lonDeg = X05.lonDeg) {
+  return Math.floor(mjd + lonDeg / 360 - 0.5);
+}
+
+// False-alarm measurement: identical linking on the same (real) alerts with whole nights' MJD labels
+// permuted by a seeded RNG (within-night offsets preserved). Any surviving track is a false linkage.
+export function timeScrambleOrphans(orphans, seed) {
+  let st = seed >>> 0;
+  const rnd = () => { st = (st + 0x6d2b79f5) >>> 0; let t = st; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const nights = [...new Set(orphans.map((o) => o.night))].sort((a, b) => a - b);
+  const perm = [...nights];
+  for (let i = perm.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [perm[i], perm[j]] = [perm[j], perm[i]]; }
+  const map = new Map(nights.map((n, i) => [n, perm[i]]));
+  return orphans.map((o) => ({ ...o, night: map.get(o.night), mjd: o.mjd + (map.get(o.night) - o.night) }));
+}
+
+function runNullTest(orphans, basis, seed) {
+  const scrambled = timeScrambleOrphans(orphans.filter((o) => !o.synthetic), seed);
+  const { candidates } = runHelioLinC3D(scrambled, basis);
+  return { nTracks: candidates.length, seed };
 }
 
 function runHelioLinC3D(orphans, basis) {
@@ -588,7 +686,7 @@ function runHelioLinC3D(orphans, basis) {
                       raRef: Number(finalEpochs[0].ra.toFixed(6)),
                       decRef: Number(finalEpochs[0].dec.toFixed(6)),
                       mjdRef: Number(finalEpochs[0].mjd.toFixed(6)),
-                      synthetic: finalEpochs.every((x) => x.synthetic),
+                      synthetic: isSyntheticTrack(finalEpochs),
                       epochs: finalEpochs,
                     });
                   }
@@ -625,12 +723,15 @@ function generateRubinSVG(report, outSvg) {
   const cards = cands.map((c, idx) => {
     const y0 = 180 + idx * 165;
     const isKnown = c.skybot?.status === "CONFIRMED_KNOWN_KBO" || c.skybot?.status === "KNOWN_MPC";
-    const col = c.synthetic ? "#c084fc" : (isKnown ? "#38bdf8" : "#22c55e");
-    const badge = c.synthetic ? "SYNTHETIC NOX RECOVERED" : (isKnown ? `★ KBO: ${c.skybot.match.name}` : `UNKNOWN ${c.distAU >= 130 ? "eTNO/NOX" : "KBO"} CANDIDATE`);
+    const col = c.synthetic ? "#c084fc" : (isKnown ? "#38bdf8" : (c.skybot?.status === "TRUE_UNKNOWN_CANDIDATE" ? "#22c55e" : "#f59e0b"));
+    const st = c.skybot?.status;
+    const badge = c.synthetic ? "SYNTHETIC NOX RECOVERED" : (isKnown ? `★ KBO: ${c.skybot.match.name}`
+      : st === "TRUE_UNKNOWN_CANDIDATE" ? `UNKNOWN ${c.distAU >= 130 ? "eTNO/NOX" : "KBO"} CANDIDATE`
+        : st === "UNVERIFIED_QUERY_FAILED" ? "UNVERIFIED (SkyBoT FAILED)" : "NOT VETTED");
 
     const stamps = c.epochs.slice(0, 5).map((ep, ei) => {
       const x = 28 + ei * 212;
-      const dStr = new Date((ep.mjd - 40587) * 86400000).toISOString().slice(5, 16).replace("T", " ");
+      const dStr = new Date((ep.mjd - 40587) * 86400000 - 37000).toISOString().slice(5, 16).replace("T", " "); // TAI -> UTC
       const sciImg = ep.cutoutSci ? `<image x="${x}" y="${y0 + 46}" width="62" height="62" href="${ep.cutoutSci}"/>` : `<rect x="${x}" y="${y0 + 46}" width="62" height="62" fill="#020617" stroke="#334155"/><text x="${x+31}" y="${y0+80}" text-anchor="middle" fill="#64748b" font-size="8">Sci</text>`;
       const tplImg = ep.cutoutTpl ? `<image x="${x + 66}" y="${y0 + 46}" width="62" height="62" href="${ep.cutoutTpl}"/>` : `<rect x="${x + 66}" y="${y0 + 46}" width="62" height="62" fill="#020617" stroke="#334155"/><text x="${x+97}" y="${y0+80}" text-anchor="middle" fill="#64748b" font-size="8">Tpl</text>`;
       const difImg = ep.cutoutDif ? `<image x="${x + 132}" y="${y0 + 46}" width="62" height="62" href="${ep.cutoutDif}"/>` : `<rect x="${x + 132}" y="${y0 + 46}" width="62" height="62" fill="#020617" stroke="#334155"/><text x="${x+163}" y="${y0+80}" text-anchor="middle" fill="#64748b" font-size="8">Diff</text>`;
@@ -661,7 +762,7 @@ function generateRubinSVG(report, outSvg) {
   <rect x="18" y="76" width="${W - 36}" height="82" rx="8" fill="#1e293b" stroke="#334155"/>
   <text x="36" y="102" fill="#38bdf8" font-size="13" font-weight="700">Raw Rubin Alerts: ${report.stats.totalRaw.toLocaleString()}  |  Clean Orphans: ${report.stats.kept.toLocaleString()} (${report.stats.distinctNights} nights)  |  3D Pairs Tested: ${report.stats.pairsTested.toLocaleString()}  |  Linked Candidates: ${report.candidates.length}</text>
   <text x="36" y="126" fill="#94a3b8" font-size="11">Rejected before linking: stationary/var/SN=${report.stats.stationaryMultiNightSkip}, cataloged/Gaia=${report.stats.catalogedSkip}, known SSO=${report.stats.ssoSkip}, template static=${report.stats.templateStaticSkip}, flags/dipole/injected=${report.stats.flagSkip}, low SNR/rel=${report.stats.lowSnrRelSkip}</text>
-  <text x="36" y="146" fill="#cbd5e1" font-size="11">Updated: ${esc(report.generatedAt.slice(0, 19).replace("T", " "))} UTC | Runtime: ${report.stats.runtimeSec}s</text>
+  <text x="36" y="146" fill="#cbd5e1" font-size="11">Updated: ${esc(report.generatedAt.slice(0, 19).replace("T", " "))} UTC | Runtime: ${report.stats.runtimeSec}s | FAR: ${report.nullTest ? `${report.nullTest.nTracks} null tracks (seed ${report.nullTest.seed})` : "not measured"}</text>
   ${cards}
   ${emptyMsg}
 </svg>`;
@@ -711,24 +812,23 @@ async function main() {
         for (let att = 1; att <= 2; att++) {
           try {
             const arr = await fetchFinkConesearch(cn.ra, cn.dec, RADIUS_ARCSEC);
-            if (Array.isArray(arr) && arr.length > 0) {
-              console.log(`   Cone ${i + idx + 1}/${cones.length} (${cn.ra}, ${cn.dec}): ${arr.length.toLocaleString()} alerts`);
-              return arr;
-            }
-            return [];
+            if (!Array.isArray(arr)) throw new Error("unexpected Fink response");
+            console.log(`   Cone ${i + idx + 1}/${cones.length} (${cn.ra}, ${cn.dec}): ${arr.length.toLocaleString()} alerts`);
+            return arr; // empty array = successfully searched, nothing there (still covered area)
           } catch (e) {
-            if (att === 2) { console.log(`   Cone ${i + idx + 1}/${cones.length} failed: ${e.message}`); return []; }
+            if (att === 2) { console.log(`   Cone ${i + idx + 1}/${cones.length} failed: ${e.message}`); return null; }
             await new Promise((r) => setTimeout(r, 1500));
           }
         }
-        return [];
+        return null;
       })
     );
     for (const arr of res) {
-      if (arr.length > 0) { activeCones++; raw.push(...arr); }
+      if (arr) { activeCones++; raw.push(...arr); }
     }
   }
-  const effectiveAreaDeg2 = activeCones === cones.length ? areaDeg2 : Number((activeCones * coneArea * 0.72).toFixed(3));
+  // ponytail: partial mosaics scale the tiled area by the succeeded-cone fraction (edge-vs-interior cone weight ignored).
+  const effectiveAreaDeg2 = Number(((areaDeg2 * activeCones) / cones.length).toFixed(4));
   const { orphans, stats } = filterCleanOrphans(raw);
   const nights = [...new Set(orphans.map((o) => o.night))].sort((a, b) => a - b);
   console.log(`   Active cones: ${activeCones}/${cones.length} (~${effectiveAreaDeg2} deg²) | Raw alerts: ${stats.totalRaw.toLocaleString()} -> Clean orphans: ${orphans.length.toLocaleString()} across ${nights.length} nights!`);
@@ -764,6 +864,19 @@ async function main() {
     injectOrbit(noxNights, "NOX480", 480, 0.14, 0.05, 23.6);
   }
 
+  let nullTest = null;
+  if (NULL_TEST) {
+    console.log(`\n[NULL-TEST] Re-linking time-scrambled alerts (seed=${NULL_SEED})...`);
+    nullTest = runNullTest(orphans, basis, NULL_SEED);
+    console.log(`   [NULL-TEST] Surviving tracks on scrambled epochs: ${nullTest.nTracks}`);
+    if (NULL_ONLY) {
+      const outNull = path.join(OUT_DIR, `${PREFIX}${SELF_TEST ? "_selftest" : ""}_nulltest.json`);
+      fs.writeFileSync(outNull, JSON.stringify({ prefix: PREFIX, generatedAt: new Date().toISOString(), field: { ra: FIELD_RA, dec: FIELD_DEC, radiusArcsec: RADIUS_ARCSEC, rings: RINGS }, nullTest }, null, 2));
+      console.log(`   ${outNull}`);
+      return;
+    }
+  }
+
   console.log("\n2) Running HelioLinC-3D Keplerian Orphan Linker (34–760 AU)...");
   const { candidates, pairsTested } = runHelioLinC3D(orphans, basis);
   console.log(`   Pairs tested: ${pairsTested.toLocaleString()} -> ${candidates.length} vetted multi-night 3D candidates!`);
@@ -774,26 +887,7 @@ async function main() {
     if (c.synthetic) {
       c.skybot = { status: "SYNTHETIC_INJECTION", match: null, epochMatches: [] };
     } else {
-      const epochMatches = [];
-      for (const ep of c.epochs) {
-        const sb = await querySkyBoTX05(ep.ra, ep.dec, ep.mjd, 0.015);
-        const hit = sb.find((o) => o.sepArcsec <= 12.0) || null;
-        epochMatches.push(hit);
-      }
-      const matchedHits = epochMatches.filter(Boolean);
-      const uniqueNames = [...new Set(matchedHits.map((h) => h.name))];
-      const hasOuterMatch = matchedHits.some((h) => /KBO|TNO|SDO|Centaur|Detached/i.test(h.objClass || "") || h.helioDistAU >= 15);
-      const hasInnerMatch = matchedHits.some((h) => h.helioDistAU > 0 && h.helioDistAU < 10);
-
-      if (hasOuterMatch && uniqueNames.length === 1 && matchedHits.length >= 2) {
-        c.skybot = { status: "CONFIRMED_KNOWN_KBO", match: matchedHits[0], matchedEpochs: matchedHits.length, epochMatches };
-      } else if (hasInnerMatch) {
-        c.skybot = { status: "MBA_CROSS_LINK", match: matchedHits[0], matchedEpochs: matchedHits.length, epochMatches };
-      } else if (matchedHits.length > 0) {
-        c.skybot = { status: "KNOWN_MPC", match: matchedHits[0], matchedEpochs: matchedHits.length, epochMatches };
-      } else {
-        c.skybot = { status: "TRUE_UNKNOWN_CANDIDATE", match: null, matchedEpochs: 0, epochMatches };
-      }
+      c.skybot = await skybotVetTrack(c);
 
       // Fetch real 8.4m Vera Rubin cutouts for CONFIRMED_KNOWN_KBO & TRUE_UNKNOWN_CANDIDATE!
       if (c.skybot.status !== "MBA_CROSS_LINK") {
@@ -815,7 +909,9 @@ async function main() {
         ? `[★ KNOWN KBO: ${c.skybot.match.name} (${c.skybot.matchedEpochs}/${c.nNights}n, ${c.skybot.match.helioDistAU?.toFixed(1)} AU, sep=${c.skybot.match.sepArcsec}")]`
         : c.skybot.status === "MBA_CROSS_LINK"
           ? `[MBA_CROSS: ${c.skybot.match.name} (${c.skybot.match.objClass})]`
-          : "[★★★ TRUE UNKNOWN RUBIN CANDIDATE ★★★]";
+          : c.skybot.status === "UNVERIFIED_QUERY_FAILED"
+            ? `[UNVERIFIED: SkyBoT query failed on ${c.skybot.failedEpochs}/${c.nNights} epochs]`
+            : `[${c.skybot.status}]`;
     console.log(`   #${i + 1} ${tag} | D~${c.distAU} AU | ${c.nNights}n (${c.spanDays}d) | RMS=${c.rmsArcsec}" | motion=${c.geoMotionArcsec}" | mag=${c.meanMag}(±${c.magStd}) | RA=${c.raRef}, Dec=${c.decRef}`);
   }
 
@@ -827,6 +923,8 @@ async function main() {
     survey: "Vera_Rubin_LSST_v6.1",
     observatoryCode: "X05",
     generatedAt: new Date().toISOString(),
+    selfTest: SELF_TEST,
+    nullTest,
     field: { ra: FIELD_RA, dec: FIELD_DEC, radiusArcsec: RADIUS_ARCSEC, rings: RINGS, conesQueried: cones.length, activeCones },
     stats: { ...stats, areaDeg2: effectiveAreaDeg2, distinctNights: nights.length, pairsTested, runtimeSec, cleanCandidatesCount: cleanCands.length },
     candidates: candidates.map((c) => ({
@@ -835,11 +933,15 @@ async function main() {
     })),
   };
 
-  const outJson = path.join(OUT_DIR, `${PREFIX}_rubin_catalog.json`);
-  const outSvg = path.join(OUT_DIR, `${PREFIX}_rubin_board.svg`);
+  // Self-test runs contain injected tracks: never write them under the real-result file names.
+  const fileTag = SELF_TEST ? "_selftest" : "";
+  const outJson = path.join(OUT_DIR, `${PREFIX}${fileTag}_rubin_catalog.json`);
+  const outSvg = path.join(OUT_DIR, `${PREFIX}${fileTag}_rubin_board.svg`);
   fs.writeFileSync(outJson, JSON.stringify(report, null, 2));
   generateRubinSVG({ ...report, candidates: cleanCands }, outSvg);
   console.log(`\n=== RUBIN v6.1 COMPLETE in ${runtimeSec}s (${effectiveAreaDeg2} deg²)! Clean KBO/NOX candidates: ${cleanCands.length} (total raw: ${candidates.length}) ===\n  ${outJson}\n  ${outSvg}`);
 }
 
-main().catch((e) => { console.error("FATAL:", e); process.exit(1); });
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((e) => { console.error("FATAL:", e); process.exit(1); });
+}

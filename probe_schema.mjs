@@ -1,4 +1,4 @@
-// Fetch a real small patch of Gaia DR4 data at the Northern Galactic Plane / Ecliptic crossing
+// Fetch a real small patch of Gaia data (DR4 if available; falls back to DR3 with a warning and records `tableUsed`) at the Northern Galactic Plane / Ecliptic crossing
 // Center: RA = 90.0 deg, Dec = +23.44 deg (ecliptic beta = 0, Galactic l ~ 187 deg, b ~ +0.4 deg)
 // Tries official Gaia DR4 TAP mirrors automatically (ARI Heidelberg, AIP Potsdam, ESA ESAC).
 
@@ -113,7 +113,7 @@ async function main() {
 
   if (!active) throw new Error("All Gaia TAP mirrors unavailable.");
 
-  fs.writeFileSync(path.join(OUT_DIR, "gaiadr4_tables.json"), JSON.stringify({ mirror: active, tables: dr4Tables }, null, 2));
+  fs.writeFileSync(path.join(OUT_DIR, "gaiadr4_tables.json"), JSON.stringify({ mirror: active, tables: dr4Tables, dr4Found: dr4Tables.some((t) => /gaiadr4/i.test(t)) }, null, 2));
   console.log("Using mirror:", active.name);
   console.log("Sample tables:", dr4Tables.filter((t) => /source|epoch|astrom/i.test(t)).slice(0, 20));
 
@@ -122,7 +122,11 @@ async function main() {
     dr4Tables.find((t) => /gaiadr4.*gaia_source$/i.test(t)) ||
     dr4Tables.find((t) => /gaiadr3.*gaia_source$/i.test(t)) ||
     dr4Tables[0];
-  console.log("Selected source table:", sourceTable);
+  // Record what was ACTUALLY used; downstream scripts must not assume DR4.
+  const release = /gaiadr4/i.test(sourceTable) ? "Gaia DR4" : /gaiadr3/i.test(sourceTable) ? "Gaia DR3" : `unknown (${sourceTable})`;
+  const isFallback = release !== "Gaia DR4";
+  console.log("Selected source table:", sourceTable, `(${release})`);
+  if (isFallback) console.warn(`WARNING: Gaia DR4 gaia_source not available — FALLING BACK to ${sourceTable} (${release}). Outputs are labelled accordingly.`);
 
   // Check available columns
   const colRes = await tapCSV(active.tap, `
@@ -179,7 +183,7 @@ async function main() {
 
   fs.writeFileSync(
     path.join(OUT_DIR, "gaia_patch_0p1deg.json"),
-    JSON.stringify({ mirror: active.name, table: sourceTable, center: { ra: ra0, dec: dec0 }, area_deg2: 0.01, count: starCount, stars: numericRows }, null, 2)
+    JSON.stringify({ mirror: active.name, table: sourceTable, tableUsed: sourceTable, release, isFallback, center: { ra: ra0, dec: dec0 }, area_deg2: 0.01, count: starCount, stars: numericRows }, null, 2)
   );
 
   // Also check if epoch astrometry table exists directly in TAP
@@ -216,7 +220,7 @@ async function main() {
     const sample = numericRows.find((s) => s.phot_g_mean_mag && s.phot_g_mean_mag < 16);
     if (sample) {
       try {
-        const dlRes = await fetch(`${active.datalink}?ID=${encodeURIComponent("Gaia DR4 " + sample.source_id)}`);
+        const dlRes = await fetch(`${active.datalink}?ID=${encodeURIComponent(`${release} ${sample.source_id}`)}`);
         const dlTxt = await dlRes.text();
         fs.writeFileSync(path.join(OUT_DIR, "sample_datalink.xml"), dlTxt.slice(0, 8000));
         console.log("DataLink preview length:", dlTxt.length);

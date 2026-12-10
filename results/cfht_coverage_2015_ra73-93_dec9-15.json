@@ -1,0 +1,57 @@
+{
+ "query": {
+  "raMin": 73,
+  "raMax": 93,
+  "decMin": 9,
+  "decMax": 15,
+  "year": 2015,
+  "gridArcmin": 1,
+  "minExp": 60,
+  "motionMinExps": 3,
+  "motionMinSpanH": 1.5,
+  "epochMinExps": 2,
+  "pairMaxDays": 30
+ },
+ "exposures": 237,
+ "nights": 8,
+ "deg2ge1": 30.33,
+ "deg2ge2": 17.1,
+ "deg2ge3": 5.95,
+ "regions": [
+  {
+   "raMin": 74.89,
+   "raMax": 92.49,
+   "decMin": 9,
+   "decMax": 15,
+   "deg2": 17.105,
+   "deg2ge3": 5.946,
+   "maxNights": 3,
+   "nights": [
+    "2015-10-15",
+    "2015-10-18",
+    "2015-10-19"
+   ]
+  }
+ ],
+ "regionsGe3": [
+  {
+   "raMin": 75.49,
+   "raMax": 90.55,
+   "decMin": 9,
+   "decMax": 14.75,
+   "deg2": 5.946,
+   "deg2ge3": 5.946,
+   "maxNights": 3,
+   "nights": [
+    "2015-10-15",
+    "2015-10-18",
+    "2015-10-19"
+   ]
+  }
+ ],
+ "old": {
+  "note": "field-centre heuristic, motion nights only (>=3 exps, >=1.5h)",
+  "areaPairedDeg2": 14.5,
+  "fieldsPaired": 18
+ }
+}

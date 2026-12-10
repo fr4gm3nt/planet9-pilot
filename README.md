@@ -1,201 +1,230 @@
 # planet9-pilot
 
-A zero-dependency **Node.js** experimental outer Solar System discovery pipeline searching for **Planet Nine (NOX)**, **Extreme TNOs / Dwarf Planets**, and **Kuiper Belt Objects (`D ≥ 30 AU`)** across **3 real public observatories**:
-1. **Pan-STARRS1 (1.8m, Hawaii, `F51`)** — `r/i/z` single-epoch warps + static stacks
-2. **DECam / Blanco (4.0m, Chile, `W84`)** — NOIRLab `NSC DR2` + `Legacy Survey DR10` deep coadds + **2025–2026 NOIRLab Astro Archive `.fits.fz` streaming RICE_1 decompressor**
-3. **Vera C. Rubin Observatory (8.4m LSST, Chile, `X05` — LIVE 2026 data!)** — public **Fink LSST Broker** orphan-alert **HelioLinC-3D** orbit linker
+**A shift-and-stack search for Planet Nine in the CFHT MegaCam archive at CADC.**
 
-> Built with pure standard-library Node.js (`>= 18`, zero npm dependencies), including an IEEE-754 FITS + **`RICE_1` tile-compressed `.fits.fz` streaming decompressor**, exact 3rd-order `RA---TPV` & TAN WCS math, analytical 3D Earth ephemeris, Gaia DR4 star masker, cosmic-ray-proof shift-and-stack scanner, **HelioLinC-3D** multi-night alert linker, and automatic **IMCCE SkyBoT** & **Harvard MPC** cross-matching.
+Pure Node.js (≥ 18), zero npm dependencies. The pipeline finds multi-night MegaPrime sequences in
+the CADC archive, ranks them by how much of the still-allowed Planet Nine parameter space they cover,
+downloads only the cutouts it needs through CADC SODA, and runs a blind 3D orbit search for slow movers
+(30–900 AU) with a built-in sensitivity self-test and null test.
 
----
-
-## Live 3-Telescope Survey Coverage (`120.47 deg²`, 0 False Alarms in v3–v6.2)
-
-![3-Telescope Survey Coverage & Orbit Ledger](results/survey_ledger.svg)
-
-| Telescope & Engine | Unique Area | Depth (5σ) | Scale Tested | Clean False Alarms | Blind Real Outer-SS Discoveries |
-|---|---:|---:|---:|---:|---|
-| **Pan-STARRS1 1.8m (`v3`)** | `0.218 deg²` | `~21.5 mag` | `~220k` 3D orbits | **0** | **`(307261) Máni`** (`47.0 AU`, `12.16σ`, `0.26″`) |
-| **DECam 4.0m (`v4 LS-DR10` + `v5.2 2025`)** | `1.639 deg²` | `23.1–25.1 mag` | `~1.74M` 3D orbits | **0** | **`(577578) 2013 GW136`** (`32.6 AU`, `25.44σ`, `0.24″`), `(645238) 2007 HY37` |
-| **Vera C. Rubin 8.4m (`v6.2 Deep Long-Arc`)** | **`118.612 deg²`** | **`23.5–24.5 mag`** | **`1,558,834` live 2026 alerts** (`45,719` clean orphans, **100% of all 5 DDFs**) | **0** | **5 known KBOs** (`2015 TQ454` [6n], `2015 BO641` [8n, `23.7m`], `2025 YC23` [6n], `2026 AB27` [6n], `2026 DS78`) + **4 uncataloged XMM-LSS KBOs/SDOs (`XMM-KBO-1` [12n], `XMM-KBO-2` [8n], `XMM-KBO-4` [6n], `XMM-KBO-5` [5n])!** |
+> [!NOTE]
+> **Status (December 2026):** method validated, production scans queued. No detection is claimed.
+> Everything in [`results/`](results/) was produced by the audited code on this branch.
 
 ---
 
-## Key Results
+## Why CFHT?
 
-### 0. Vera C. Rubin Observatory 8.4m LSST — Live 2026 HelioLinC-3D Sweep (`rubin_nox_linker.mjs` v6.2 Deep Long-Arc)
-Queries live 2026 public **Fink LSST Broker** orphan alerts (`ssObjectId=0`, uncataloged single-night transients) across hexagonal `19`-cone (`11.01 deg²`) wide-field tilings, runs an 11-shell **HelioLinC-3D** (`34–980 AU`) parallax-corrected orbit linker with dual-resolution spatial hashing, **exact 2-body solar-gravity Keplerian refinement**, and **all-night automatic arc extension (`--deep`)**, checks **every epoch** against **IMCCE SkyBoT (`X05`)** and **Harvard MPC `MPChecker`**, and embeds real 8.4m `Science | Template | Difference` cutouts:
-- **End-to-end `--deep --self-test` on real `XMM-LSS` alerts:** blindly recovered a synthetic `480.0 AU` Planet Nine (`r=23.6`, `120 d` arc) at **`D = 482.4 AU`**, `RMS = 0.042″`, `0` false alarms in `3.8 s`.
-- **`XMM-LSS` (`11.01 deg²`, Oct 30 – Dec 2, 2026, `16,470` alerts, `17` nights) — see full 31-detection watchlist in [`results/uncataloged_sso_watchlist.md`](results/uncataloged_sso_watchlist.md):**
-  - **`XMM-KBO-1`** (**`12` nights**, `32.97 d` arc): `D = 37.9 AU`, `v/v_c = 1.04`, `i = 22.54`, `z = 22.43` (`H_V ≈ 7.6`, **`~115–180 km`**) — uncataloged across SkyBoT, MPC `MPChecker`, MPC `Distant.txt`, MPC `ITF (itf.txt.gz)`, Fink (`ssObjectId=0`), and `sso.fullnode.pro`.
-  - **`XMM-KBO-2`** (**`8` nights**, `32.97 d` arc): `D = 35.4 AU`, `v/v_c = 1.12`, `i = 22.85`, `z = 22.67` (`H_V ≈ 8.1`, **`~90–145 km`**) — uncataloged across all 6 sources.
-  - **`XMM-KBO-4`** (**`6` nights**, `31.90 d` arc): `D = 42.5 AU`, `v/v_c = 0.92`, `i = 23.07`, `z = 22.89` (`H_V ≈ 7.6`, **`~115–180 km`**) — uncataloged across all 6 sources.
-  - **`XMM-KBO-5`** *(new in `v6.2 Deep Long-Arc`!)* (**`5` nights**, `20.93 d` arc): `D = 41.0 AU`, **`v/v_c = 1.22`** (eccentric SDO), **`RMS = 0.074″`**, `i = 23.30`, `z = 23.15` (`H_V ≈ 7.9`, **`~100–160 km`**) — uncataloged across all 6 sources.
-  - **`2015 TQ454`** (`6` nights, `31.90 d`, `38.4 AU`): confirmed known 9:4 resonant KBO.
-- **`COSMOS` (`11.01 deg²`, `389,152` alerts, `48` nights):** blindly recovered **4 real TNOs** including ultra-faint **`2015 BO641`** (`42.5 AU`, **`8/8` nights**, `mag = 23.7`, `sep=0.53″`), **`2025 YC23`** (`39.8 AU`, `6/6n`, `sep=0.15″`), **`2026 AB27`** (`40.4 AU`, `6/6n`, `sep=0.30″`), and **`2026 DS78`** (`32.3 AU`, `0.0″` in MPC `MPChecker`).
-- **Remaining 100% DDF + Ecliptic Sweep (`ECDFS` 44n, `EDFS-a` 65n, `EDFS-b` 65n [`311k` alerts], `ELAIS-S1` 61n, `Virgo`, `Aquarius-328/332/336/340` — `96.6 deg²`):** clean nulls (`0` surviving false alarms).
+- **Depth.** A typical 3-night MegaCam r-band sequence (12 × 60 s) reaches **r ≈ 24.0–24.4**. That is
+  fainter than ZTF, PS1 and most of DES, the surveys that already excluded ~78% of the
+  Planet Nine reference population (Brown & Batygin 2021, 2022).
+- **Coverage.** Twenty years of MegaPrime exposures, many taken in ecliptic and Galactic-plane fields
+  where wide surveys are incomplete.
+- **Under-mined.** Most of these data were taken for other science and have never been searched for
+  objects moving 0.1–0.4″/h.
 
-![Vera Rubin XMM-LSS v6.2 Deep Forensic Board](results/rubin_v62_deep_xmmlss_rubin_board.svg)
+## Pipeline
 
-### 0b. DECam 4m Deep Hunter v4 & 2025–2026 Archive Streamer v5.2 (`decam_v5_archive.mjs`)
-- **Pure-JS FITS `RICE_1` Decompressor + Multi-HDU HTTP Streamer:** downloads only the leading needed CCDs (`~5.2 MB/CCD` vs `320 MB` full MEF = 60× less bandwidth), decompresses `2046×4094` in `655 ms`, reprojects with exact 3rd-order `RA---TPV` WCS (`0.035″–0.113″` Gaia DR4 astrometry), and subtracts `Legacy Survey DR10` (`24.5–25.0 mag`).
-- **2025 NOX Aphelion Campaign (`Taurus/Orion` `RA=65.08°, Dec=+7.69°` — 9 contiguous CCDs, `70` active tiles, `296,100` 3D orbits, `24.0–24.7 mag`):** clean null with `0` false alarms (`--self-test` recovered synthetic `480 AU` NOX at exact `480 AU`, `0.018″`, `11.81σ`).
-- **DECam v4 `VR` (`240–900s`, up to `25.11 mag`):** blind live discovery of resonant KBO **`(577578) 2013 GW136`** (`32.59 AU`, `V=22.7`, `25.44σ`, `sep=0.24″`).
-
----
-
-### 1. Gaia DR4 Astrometric Microlensing Feasibility (`feasibility_sim.mjs`)
-Tested on **385 well-measured real `gaiadr4.gaia_source` stars** in a `0.1° × 0.1°` field at the Northern Galactic Plane × Ecliptic crossing (`RA = 90.0°`, `Dec = +23.44°`, density `~38,500 stars/deg²`, median `42` transits over 5.5 yr):
-- **Finding:** Blind discovery via Gaia DR4 astrometric microlensing alone is **not feasible** in the Galactic Anticenter — median coherent matched-filter SNR is **`0.11σ`** (`p90 = 0.46σ`, `P(>8σ) = 0%`) due to Gaia's sparse ~21 discrete visit epochs over 5.5 yr and faint star noise (`74%` of stars have $G > 18$, per-transit noise `700–2000 µas`).
-- **Role for Gaia DR4:** Ideal as a **catalog star masker** for crowded Milky Way optical subtraction and as a **targeted follow-up verifier** once optical/mm-wave surveys narrow down a candidate orbit.
-
-![Gaia DR4 Microlensing Feasibility](results/feasibility_report.svg)
-
----
-
-### 2. Multi-Epoch Pan-STARRS1 Shift-and-Stack + Joint mm-Wave Fusion (`option_b_shift_and_stack.mjs`)
-- **Real 90377 Sedna Calibration (11 real single-epoch PS1 warps, 2010–2012, $V \approx 20.95$, $86\text{ AU}$):**
-  - Median single-epoch SNR: **`14.79σ`** → 11-epoch stacked empirical SNR: **`45.40σ`** (`3.07×` gain; max background noise peak elsewhere: `4.34σ`; position error: **`0.36″`**).
-- **Joint Optical + Millimeter Thermal Emission (220 + 280 GHz):**
-  - Calibrated on real Pan-STARRS1 Milky Way Anticenter difference-image noise (`1.44×` noisier than Sedna's field; single-warp `5σ` depth `~20.93 mag`).
-  - Combining sub-threshold optical shift-and-stack with millimeter thermal flux (ACT DR6 / Simons Observatory) boosts faint/dark Planet Nine detectability at `500–680 AU` while rejecting optical bright-star subtraction artifacts.
-
----
-
-### 3. Blind Multi-Range 3D Orbit Scanner + Gaia DR4 & Cosmic-Ray Cleaning (`blind_scanner_v1.mjs`)
-A true blind scanner searching a 3D heliocentric parallax + velocity grid (`30–750 AU`) with **drop-max (leave-one-out)** cosmic-ray-proof scoring, Gaia DR4 proper-motion star masking, 4-pixel CCD chip-gap dilation, and a 4-gate artifact vetter:
-- **100% Blind Discovery of Real 90377 Sedna (NO JPL Horizons input):**
-  - Tested `2,623` blind 3D orbits in ~2 seconds.
-  - Recovered distance: **`86 AU`** (true: `86.2 AU`), position error **`0.21″`**, **`30.93σ`** (`LOO = 27.59σ`), **`0` false alarms**.
-- **Real Milky Way Anticenter Cleanup (`RA = 90.0°`, `Dec = +23.44°`):**
-  - Max artifact suppressed from **`32.39σ` → `4.12σ`** (`7.87×` reduction); **`0` false alarms** across `3,249` blind trial orbits on untouched real Milky Way pixels.
-- **Blind Multi-Class Discovery on Real Cleaned Milky Way Pixels:**
-
-| Injected Unknown Target | True Distance | Blind Recovered Distance | SNR (`LOO`) | Position Error | Automatic Classification | False Alarms |
-|---|---:|---:|---:|---:|---|---:|
-| Unknown KBO #1 | 45 AU | **40 AU** | `7.67σ` (`6.05σ`) | `0.00″` | `KBO / KUIPER BELT (30-100 AU)` | **0** |
-| Unknown Dwarf Planet #2 | 130 AU | **130 AU** | `8.05σ` (`6.74σ`) | `0.00″` | `EXTREME TNO / DWARF PLANET (100-250 AU)` | **0** |
-| Unknown Planet Nine #3 | 480 AU | **480 AU** | `7.79σ` (`6.31σ`) | `0.00″` | `PLANET NINE CANDIDATE (>=250 AU)` | **0** |
-
-![Step 1 Blind Scanner Report](results/step1_blind_scanner_report.svg)
-
----
-
-## Architecture & Design Decisions (Why This Approach?)
-
-Every major design choice in this repository was driven by empirical tests on real astronomical data rather than theoretical assumptions:
-
-1. **Why Optical Shift-and-Stack (+ mm-Wave Fusion) instead of Blind Gaia DR4 Microlensing**
-   - Our Monte Carlo test on 385 real `gaiadr4.gaia_source` stars (`feasibility_sim.mjs`) showed that blind Gaia DR4 astrometric microlensing in the Galactic Anticenter achieves only **`0.11σ` median SNR** (`P(>8σ) = 0%`) due to Gaia's sparse ~21 discrete scan visits over 5.5 yr and faint-star noise (`74%` of stars have $G > 18$).
-   - Instead of abandoning Gaia DR4, we reassigned it to where it excels: **proper-motion star masking** before optical image subtraction and **post-discovery verification** of candidate orbits.
-
-2. **Why `RA = 85.00°, Dec = +23.35°` (`β = -0.01°`, `b = -4.01°`) for the First Wild Mosaic**
-   - **Exact Ecliptic Plane (`β = -0.01°`):** Maximizes the surface density of Main Belt Asteroids, Centaurs, and Kuiper Belt Objects (5–10× higher than off-ecliptic fields).
-   - **Galactic Plane Avoidance Zone (`b = -4.01°`):** Inside the crowded Milky Way strip where classical optical TNO and Planet Nine surveys lost completeness, yet ~2× less crowded than $b = 0^\circ$ so Gaia DR4 masking preserves ~78–80% of usable pixels.
-   - **Planet Nine Hot Zone:** Lies within the remaining unsearched ~22% aphelion parameter space (Brown, Holman & Batygin 2024).
-   - **Pan-STARRS1 Zenith Sweet Spot:** Haleakala sits at latitude `+20.7°`, so `Dec = +23.35°` transits within `2.6°` of zenith (minimum airmass and best seeing).
-
-3. **Why Outer Solar System Only (`D ≥ 30 AU`) by Default (v2), with Opt-In `--include-asteroids`**
-   - In dense ecliptic scans, Main Belt Asteroids (`2–5 AU`) flood the catalog with hundreds of known rocks while adding single-night optical-ghost risk.
-   - Starting in **v2**, `wild_scan_run.mjs` and `mosaic_scan.mjs` focus by default on the **Outer Solar System (`D ≥ 30 AU`)**: **Scan B** (`30–120 AU` Kuiper Belt Objects) and **Scan C** (`130–750 AU` Extreme TNOs / Dwarf Planets / Planet Nine), using an automatic **PSF-matched 3D velocity grid** (worst-case shift error `≤ 2 px` = `0.5″`) + sub-step velocity refinement. Passing `--include-asteroids` re-enables **Scan A** (`≥ 10″/hr` MBAs/Trojans) for live calibration against **IMCCE SkyBoT (MPC)**.
-
-4. **Real-World CCD & Optical Artifact Defenses (Discovered Live on Real Pan-STARRS1 Pixels)**
-   - **16×16 px Coverage Pre-Probe & `≥ 3`-Night Burst Preference (`wild_scan_fetch.mjs`):** `ps1filenames.py` returns every warp touching a 25′ skycell even when our specific `4′×4′` cutout falls entirely inside an empty `NaN` gap. Probing tiny ~6 KB thumbnails filters out empty warps before downloading 3.7 MB FITS cutouts, while preferentially selecting bursts spanning **`≥ 3` distinct observing nights** within `45–65 days`.
-   - **Drop-Max (Leave-One-Out) Inner Scoring:** Raw Pan-STARRS1 single-epoch warps contain uncleaned cosmic rays (`>1000 ADU`). Dropping the single brightest frame inside the inner shift-and-stack loop (`(sum - max) / sqrt(n - 1)`) makes the blind search 100% immune to single-frame cosmic rays at negligible computational cost.
-   - **5-px `NaN` Chip-Gap Dilation & Negative Stack Ringing Mask (`<-6σ`):** Eliminates CCD chip-edge charge bleed and false positive ghosts caused by subtracting negative ringing holes in static `stack` references.
-   - **Magnitude-Adaptive Gaia DR4 Halo Masking (up to `29″` for $G < 9.5$) + 45° Diffraction-Spike Cross Masks ($G < 10.5$) + Static Stack Wing Mask (`>10σ`):** Eliminates saturation halos and diagonal spider diffraction spikes around bright Galactic plane stars with **zero impact on background sky noise** (`0%` grain increase, verified offline).
-   - **Automated Self-Vetting + Shared-Anchor Deduplication + Universal 1D Streak Gate (`wild_scan_run.mjs` v3):** Every multi-night candidate must lock its per-epoch centroids to the predicted orbit (`rmsOffsetPx ≤ 1.65 px`, `≥ 65%` frames within `1.8 px`), maintain consistent flux across `≥ 2` distinct nights (`≥ 2.8σ` multi-frame or `≥ 3.5σ` single-frame, `≥ 45%` of peak night), and clear look-elsewhere-calibrated LOO thresholds (`6.6σ` Scan B / `6.8σ` Scan C). **Scan C (`130–750 AU`) enforces `≥ 3` distinct observing nights** (eliminating under-constrained 2-night accidental linkages), while a rotation-invariant **1D Streak / Elongation Gate** (12-angle outer ridge ratio `≤ 0.25` + 2D moment axis ratio `≤ 2.4`) rejects diffraction spikes at **any** alt-az camera rotator angle. Deduplication checks both start and end-epoch anchors.
-   - **Built-In Open-Sky Injection Self-Test (`--self-test`):** Automatically selects unmasked open-sky trajectories in any real tile and injects a synthetic **48 AU KBO** (`r ~ 21.3`) and **480 AU Planet Nine** (`r ~ 21.4`) to verify blind recovery (`48 AU` at `10.24σ`, `axisRatio=1.06`; `480 AU` at `12.00σ`, `axisRatio=1.16`; `0` false alarms on `RA=85.0°, Dec=+23.35°`).
-
-5. **Why an Automated `3×3` Tiled Mosaic (`mosaic_scan.mjs`) with Shared Gaia Cache & Auto-Cleanup**
-   - **Overlapping `4′×4′` tiles spaced by `3.8′`** provide `12″` border overlap so moving objects near tile edges are not lost.
-   - **Single shared Gaia DR4 query (`14′×14′`)** avoids redundant TAP requests per tile.
-   - **Immediate `.fits` cleanup after each tile** keeps disk usage under ~40 MB instead of accumulating hundreds of megabytes, while saving incremental results to `results/mosaic_catalog.json` and rendering `results/mosaic_sky_map.svg`.
-
----
-
-## Quick Start
-
-Requires **Node.js 18+** (no `npm install` needed).
-
-```bash
-# 1. Fetch real Gaia DR4 sample patch at Northern Galactic Plane x Ecliptic
-npm run fetch:gaia
-
-# 2. Run Gaia DR4 astrometric microlensing Monte Carlo feasibility study
-npm run sim:gaia
-
-# 3. Fetch real NASA JPL Horizons ephemerides + Pan-STARRS1 single-epoch FITS warps
-npm run fetch:ps1
-
-# 4. Run calibrated shift-and-stack on Sedna + joint optical/mm-wave analysis
-npm run run:sedna
-
-# 5. Run 100% blind multi-range 3D orbit scanner (KBO / Dwarf Planet / Planet Nine)
-npm run scan:blind
-
-# 6. Run single 4'x4' wild sky scan (v2 default: Outer Solar System D >= 30 AU)
-npm run fetch:wild
-npm run scan:wild
-#    Optional: run offline sensitivity self-test or include fast Main Belt Asteroids
-node wild_scan_run.mjs --self-test
-node wild_scan_run.mjs --include-asteroids
-
-# 7. Run automated 3x3 ecliptic mosaic scan (Pan-STARRS1 or DECam 4m Deep Hunter!)
-npm run scan:mosaic
-#    Optional: custom field/grid, DECam 4m (r~23.0-23.5 via NOIRLab NSC DR2), or include fast asteroids
-node mosaic_scan.mjs --ra=87.25 --dec=23.41 --grid=3 --prefix=mosaic_v3_ra87p25
-node mosaic_scan.mjs --survey=decam --ra=10.0 --dec=4.31 --grid=3 --prefix=decam_ra10p00
-
-# 8. Run DECam v5.2 2025-2026 NOIRLab Archive streaming multi-CCD hunter (pure-JS RICE_1)
-node decam_v5_archive.mjs --ra=65.08 --dec=7.69 --hdu-list=1,2,3 --prefix=decam_v5_2025_taurus
-
-# 9. Run Vera C. Rubin 8.4m LSST live 2026 HelioLinC-3D orphan orbit linker (Fink Broker)
-node rubin_nox_linker.mjs --ra=35.71 --dec=-4.75 --rings=2 --prefix=rubin_v61_xmmlss_mega
-node rubin_nox_linker.mjs --ra=35.71 --dec=-4.75 --rings=0 --self-test --prefix=rubin_selftest
-
-# 10. Inspect & vet specific candidates visually with reusable postage-stamp follow-up CLI
-node followup_stamps.mjs --help
-node followup_stamps.mjs --catalog=results/mosaic_catalog.json --top=5 --unknown-only
-node followup_stamps.mjs --catalog=results/mosaic_catalog.json --pick="2010 VT164,2015 RU325,85.05348:23.26813"
-node followup_stamps.mjs --ra=85.05348 --dec=23.26813 --mjd=55900.385 --dist=70 --name="Cand_70AU"
-
-# 11. Rebuild 3-telescope coverage ledger & all-sky SVG dashboard
-npm run ledger
+```
+CADC ObsCore TAP ──► cfht_inventory.mjs      all calibrated MegaPrime exposures in |β| ≤ 20°, s_region coverage
+                         │
+Brown & Batygin P9 ─► p9_cfht_ranking.mjs     which ≥3-night areas could hold P9, given ZTF/DES/PS1 exclusions
+reference population     │
+                         ▼
+                     stage2_run.mjs          tiles a ranked area into 4′×4′ tiles, runs chunks in parallel, resumable
+                         │
+CADC SODA cutouts ─► cfht_area_a_hunter.mjs  cutout → TPV/TAN reprojection → Gaia astrometry & ZP → per-night templates
+                         │
+                         ▼
+                     wild_scan_run.mjs       blind 3D shift-and-stack: Scan B 30–120 AU, Scan C 130–900 AU
+                         │                   + PS1/Gaia static-source veto + SkyBoT (MPC 568) cross-match
+                         ▼
+                     cfht_epoch_blink.mjs    follow-up: old CFHT epochs + PS1 stack, so static sources show up
 ```
 
-### Reusable Candidate Follow-Up (`followup_stamps.mjs`)
+### Key design decisions
 
-Any candidate from `mosaic_catalog.json`, `wild_scan_*.json`, a custom JSON array (`--targets=file.json`), or ad-hoc coordinates (`--ra/--dec/--mjd`) can be visually vetted with `followup_stamps.mjs`. It downloads lightweight `44×44 px` (`11″×11″`) Pan-STARRS1 single-epoch FITS cutouts along the predicted trajectory, subtracts the static reference stack, computes per-epoch and combined shift-and-stack SNRs, and outputs a visual forensic board (`results/followup_stamps.svg`) + numeric report (`results/followup_stamps.json`).
-
-All outputs (JSON summaries and SVG visual reports) are written to `./results/` (or a custom directory via `PLANET9_OUT_DIR`).
-
----
-
-## Project Structure
-
-| File | Description |
+| Problem | Solution |
 |---|---|
-| `probe_schema.mjs` | Queries official Gaia DR4 TAP mirrors (ARI Heidelberg, AIP Potsdam, ESA ESAC) for a `0.1° × 0.1°` field at `RA=90.0°, Dec=+23.44°`. |
-| `feasibility_sim.mjs` | Exact 5-parameter AGIS-projected astrometric microlensing Monte Carlo on real Gaia DR4 stars. |
-| `fetch_option_b.mjs` | Downloads real Pan-STARRS1 single-epoch FITS warps + static stacks for 90377 Sedna and the Milky Way Anticenter field. |
-| `option_b_shift_and_stack.mjs` | Pure JS FITS reader, TAN WCS projection, difference imaging, Sedna recovery, and joint optical + mm-wave Planet Nine sensitivity analysis. |
-| `blind_scanner_v1.mjs` | Blind 2-stage coarse-to-fine 3D parallax + velocity scanner with Gaia DR4 masking, CCD edge & cosmic-ray cleaning, drop-max scoring, and multi-class object triage. |
-| `wild_scan_fetch.mjs` | Coverage-probed (`16×16 px`) Pan-STARRS1 `r/i/z` multi-night burst downloader + Gaia DR4 & IMCCE SkyBoT (`F51`) catalog fetcher for any `(RA, Dec)`. |
-| `decam_scan_fetch.mjs` | **DECam 4m Deep Hunter (v4)** (`r ~ 23.0–25.1` via NOIRLab NSC DR2 SIA + **Legacy Survey DR10** `24.5–25.0 mag` static coadds): downloads single-epoch `InstCal` cutouts, performs exact 3rd-order `RA---TPV` reprojection onto a North-up `0.25″/px` grid (`~0.08–0.19″` Gaia DR4 astrometry), uses `ls-dr10` deep coadds to eliminate static background galaxies, and queries IMCCE SkyBoT (`W84`). |
-| `decam_v5_archive.mjs` | **DECam 4m 2025–2026 Archive Streamer (v5.2):** queries NOIRLab Astro Data Archive for fresh 2025–2026 exposures, streams only leading CCDs from `.fits.fz` MEFs (`~5.2 MB/CCD`), decompresses `RICE_1` tiles in pure JS (`655 ms/CCD`), reprojects with `RA---TPV`, subtracts `LS-DR10`, and runs `wild_scan_run.mjs`. |
-| `rubin_nox_linker.mjs` | **Vera C. Rubin 8.4m LSST HelioLinC-3D Linker (v6.1):** queries live 2026 **Fink LSST Broker** alerts across hexagonal multi-cone tilings (`11.01 deg²`), links uncataloged single-night orphans across `34–760 AU` via 3D parallax-removed HelioLinC + Keplerian refinement, checks **every epoch** in SkyBoT (`X05`), and embeds real 8.4m Rubin PNG cutouts. |
-| `wild_scan_run.mjs` | Outer Solar System (`D ≥ 30 AU`) v3 blind 3D orbit scanner with Gaia DR4 halo + 45° spike masking, UTC-midnight-safe night bucketing (`Math.floor(mjd - 0.72)`), rotation-invariant 1D streak gate, `≥ 3`-night Scan C gate, PSF-matched velocity grid, `--self-test`, and optional `--include-asteroids`. |
-| `mosaic_scan.mjs` | Automated `N×N` tiled ecliptic mosaic orchestrator (`--survey=ps1` or `--survey=decam`) with shared Gaia DR4 cache, incremental cataloging, automatic `.fits` cleanup, and SVG sky map generation. |
-| `followup_stamps.mjs` | Reusable CLI forensic follow-up tool (`--survey=ps1` or `--survey=decam` with Legacy Survey DR10 static checks): fetches `44×44 px` postage stamps along any candidate's orbit and renders an SVG inspection board. |
-| `survey_ledger.mjs` | Automated 3-telescope coverage & orbit ledger (`npm run ledger`): indexes all PS1, DECam 4m, and Vera C. Rubin 8.4m catalogs, deduplicates overlapping tiles/fields for true unique area (`deg²`), and renders an all-sky progress dashboard (`results/survey_ledger.svg`). |
-| `results/` | Generated SVG visual reports and JSON numeric summaries. |
+| A slow mover (P9 at 850 AU moves ~10″ in 4 days) is partly removed by a template built from the same nights | **Leave-own-night-out templates:** each night is differenced against a median of the *other* nights. Gains ~20% SNR over a shared template; ~7% below an ideal template (`test_slow_mover.mjs`). |
+| Archive sequences rarely cover the same sky on ≥ 3 nights | Coverage is computed from the true exposure **`s_region` polygons** on a 1′ grid, not from field centres. |
+| Bandwidth | Only **SODA cutouts** (`caom2ops/sync`, a few MB per frame) are downloaded, never full MEFs. |
+| Cosmic rays and single-frame artefacts | **Drop-max (leave-one-out) scoring:** every detection must survive removal of its brightest frame. |
+| Tracks grazing stars and galaxies | **Static-source veto** against PS1 DR2 + Gaia. Nights where the track passes within R(mag) of a catalogued source are dropped, LOO is recomputed from the clean nights, and at least 2 clean nights are required. |
+| Unknown false-alarm rate | **Null test:** epochs are shuffled (seeded), the full search is rerun and the false alarms are counted. **Self-test:** synthetic KBO and P9 are injected into real pixels before templating. |
+| P9 may sit beyond 750 AU | Scan C extended to **900 AU** (20.5% of the non-excluded population lies > 750 AU), costing +2% trials. |
 
 ---
 
-## Roadmap (Next Steps)
-- **Step 4:** Export MPC ADES / 80-column dossiers & verify **MPC Isolated Tracklet File (ITF)** linkage status for the 3 uncataloged Rubin XMM-LSS KBOs (`XMM-KBO-1`, `XMM-KBO-2`, `XMM-KBO-4`).
-- **Step 5:** Expand the Vera C. Rubin 8.4m HelioLinC-3D sweep across `EDFS-a`, `ELAIS-S1`, and outer `XMM-LSS` (`+30–40 deg²`) targeting extreme `130–1000 AU` Planet Nine / Sednoid orbits.
+## Results so far
+
+### 1. CFHT archive inventory: [`results/cfht_inventory_ecliptic20.json`](results/cfht_inventory_ecliptic20.json)
+
+All calibrated MegaPrime exposures ≥ 60 s within |β| ≤ 20° (CADC ObsCore, December 2026):
+
+| Exposures | Fields (~1°) | Sky with intra-night motion sequences | Sky with multi-year coverage |
+|---:|---:|---:|---:|
+| 159 774 | 14 786 | 1 257 deg² | 2 029 deg² |
+
+### 2. Planet Nine probability ranking: [`results/p9_cfht_ranking.md`](results/p9_cfht_ranking.md)
+
+The Brown & Batygin reference population v3.0 (100 000 synthetic P9, doi:[10.22002/8fjad-x7y61](https://doi.org/10.22002/8fjad-x7y61))
+is propagated to the epoch of every CFHT area. Members flagged as detectable by ZTF, DES or PS1 are removed, leaving
+21 740 non-excluded members (distance p5/p50/p95 = 289/552/1035 AU, V p50 = 22.0). The ranking counts the members
+inside each area that are brighter than its depth limit.
+
+- **806** areas with ≥ 3 nights within 7 days, plus 2 482 areas with ≥ 2 nights.
+- Taken together, all independent ≥ 3-night CFHT areas hold **≤ 4.9%** of the non-excluded population
+  (≥ 2 nights: ≤ 16.4%). That is a real, if modest, share of parameter space that no other survey has excluded.
+
+| # | Band | RA / Dec | Nights | deg² | r_lim | P9 mass % |
+|---|---|---|---|---:|---:|---:|
+| 3 | r | 52.2 / +2.1 | 2020-10-16..19 (3 n) | 5.6 | 24.8 | 0.19 ± 0.03 |
+| 4 | r | 53.4 / +3.6 | 2020-08-14..19 (6 n) | 3.4 | 24.7 | 0.19 ± 0.03 |
+| 5 | r | 51.2 / −0.9 | 2020-11-07..12 (3 n) | 11.1 | 25.0 | 0.18 ± 0.03 |
+| 6 | r | 91.8 / +22.6 | 2019-09-02..10 (4 n) | 1.8 | 24.2 | 0.17 ± 0.03 |
+| 7 | r | 52.5 / +14.1 | 2022-10-29..31 (3 n) | 4.1 | 25.0 | 0.15 ± 0.03 |
+| 8 | r | 277.6 / −21.1 | 2010-09-02..08 (7 n) | 2.9 | 25.0 | 0.15 ± 0.03 |
+
+Ranks #1 and #2 (2019-01) span 9–13 days, which is too long for a ≤ 7-day Scan C arc, so ranks #3–#8 form the
+production queue.
+
+### 3. Sensitivity on synthetic CFHT-like frames: [`results/slow_mover/report_loo.txt`](results/slow_mover/report_loo.txt)
+
+`test_slow_mover.mjs` builds 12 frames over 3 nights (0.25″/px, FWHM 3.5 px, static stars), injects the mover
+*before* templating as in real data, and runs the production scanner unchanged. Recovered distance is within ~3%.
+
+| r mag | 480 AU | 750 AU | 850 AU | 900 AU |
+|---:|:---:|:---:|:---:|:---:|
+| 23.5 | ✅ 25σ | ✅ 28σ | ✅ 29σ | ✅ 27σ |
+| 24.0 | ✅ 15σ | ✅ 18σ | ✅ 19σ | ✅ 17σ |
+| 24.3 | ✅ 11σ | ✅ 14σ | ✅ 15σ | ✅ 13σ |
+| 24.6 ¹ | — | ✅ 11σ | ✅ 12σ | ✅ 10σ |
+| 25.0 | — | — | — ¹ | — |
+
+LOO SNR, leave-own-night-out templates, default gates. ¹ Gate variant B (looser per-night gates); at r = 25.0
+variant B recovers only the 850 AU case (8.6σ). Even an ideal template recovers nothing at r ≥ 25.0, so the
+**limit is r ≈ 24.3–24.6 for a 12 × 60 s sequence**.
+
+### 4. Stage 1 pilot on real data: CFHT 2015-10-15/18/19, RA 81.4° Dec +11.4° (r)
+
+[`results/cfht_p9s1_*_catalog.json`](results/): 64 tiles of 4′×4′ (29 with ≥ 3-night overlap), 12 exposures,
+~687 000 trial orbits per run, 5 null-test seeds × 2 gate settings.
+
+- **Default gates:** 0 detections. Null test: Scan C 0 false alarms, Scan B ~0.01–0.02 per tile.
+- **Gate variant B:** 1 Scan C candidate, **C-1** (tile `CFHT_T2_2`, ~516 AU, r ≈ 24.5, LOO 6.5σ).
+  PS1 shows the track passing 1.0″ from an r = 19.8 star on night 2 and 0.7″ from an r = 23.6 source on night 3,
+  so C-1 is almost certainly an artefact. This case motivated the static-source veto: its test case uses exactly
+  this geometry, which leaves fewer than 2 clean nights, so the veto rejects the track. A re-run on real cutouts is pending.
+- Variant B (`--gate-night2=1.5 --gate-night3=1.0 --coarse-thresh-c=5.6 --min-loo-c=5.8`) gains ~0.3–0.4 mag
+  in depth and is the production setting.
+
+### Next
+
+1. Self-test on real pixels with the new templates and veto (P9 at ~480 and ~850 AU).
+2. Production scans of ranked areas #4, #6, #8, #7, #3 and #5, in sessions of ≤ 4 h (`stage2_run.mjs --max-hours=4`, resumable).
+3. Any surviving candidate: epoch-blink against older CFHT and PS1 (`cfht_epoch_blink.mjs`), then follow-up.
+
+---
+
+## Quick start
+
+Requires **Node.js 18+**. Nothing to install.
+
+```bash
+# Offline tests (≈ 5 min, no network)
+npm test
+
+# 1. Archive inventory (CADC TAP; cached under data/cfht_inventory/)
+node cfht_inventory.mjs --max-ecl-lat=20 --name=ecliptic20
+node cfht_inventory.mjs --ra-min=73 --ra-max=93 --dec-min=9 --dec-max=15 --coverage --year=2015
+
+# 2. Rank areas by Planet Nine probability
+#    needs data/p9_reference_population/reference_population.csv from CaltechDATA (doi:10.22002/8fjad-x7y61)
+node p9_cfht_ranking.mjs --fetch          # --fetch caches the s_region polygons from CADC TAP
+
+# 3. Scan one area: plan first, then run in resumable ≤ 4 h sessions
+node stage2_run.mjs --box=51.9,54.45,2.5,4.7 --dates=2020-08-14..2020-08-20 --prefix=cfht_p9s2020 --dry-run
+node stage2_run.mjs --box=51.9,54.45,2.5,4.7 --dates=2020-08-14..2020-08-20 --prefix=cfht_p9s2020 --max-hours=4
+
+# Single field, with injection self-test or null test
+node cfht_area_a_hunter.mjs --ra=81.515 --dec=11.495 --band=r --date-min=2015-10-14 --date-max=2015-10-20 \
+     --grid=8 --max-frames=12 --self-test --prefix=cfht_selftest
+#   add --null-test --null-seed=1 to measure false alarms on shuffled epochs
+
+# 4. Epoch-blink follow-up of candidates
+node cfht_epoch_blink.mjs --catalog=results/<prefix>_catalog.json --top=15
+```
+
+Outputs go to `./results/` (or `$PLANET9_OUT_DIR`), and downloaded pixels go to `data_<prefix>/` (gitignored).
+
+### Archive access etiquette
+
+- TAP queries are chunked by RA and cached on disk, so a re-run does not hit CADC again.
+- Pixels come only from SODA cutouts (`CIRCLE` around each tile). Full MEF files are never downloaded.
+- On HTTP 5xx the runner backs off and waits instead of retrying aggressively.
+
+---
+
+## Repository layout
+
+### CFHT / Planet Nine pipeline (active)
+
+| File | Role |
+|---|---|
+| `cfht_inventory.mjs` | CADC ObsCore inventory of MegaPrime exposures; motion/multi-year field rating; `--coverage` = true multi-night overlap from `s_region`. |
+| `p9_cfht_ranking.mjs` | Ranks multi-night CFHT areas by the non-excluded Brown & Batygin P9 population inside them. |
+| `stage2_run.mjs` | Tiles a box into chunks, runs `cfht_area_a_hunter` in parallel, resumable, periodic null tests, `--max-hours`. |
+| `cfht_area_a_hunter.mjs` | SODA cutouts → TPV/TAN reprojection → Gaia astrometry, ZP and seeing cuts → leave-own-night-out templates → scan. `--self-test`, `--null-test`. |
+| `wild_scan_run.mjs` | Blind 3D shift-and-stack orbit search (Scan B 30–120 AU, Scan C 130–900 AU), LOO scoring, vetting gates, static-source veto, SkyBoT. |
+| `cfht_epoch_blink.mjs` | Candidate check against older CFHT epochs and the PS1 static stack. |
+| `followup_stamps.mjs` | Postage-stamp boards along a candidate's predicted track. |
+
+### Tests (offline, assert-based)
+
+| File | Checks |
+|---|---|
+| `test_slow_mover.mjs` | 480–900 AU recovery through the real templating + scanner (`--report` = full matrix). |
+| `test_static_veto.mjs` | PS1/Gaia veto geometry and clean-night LOO. |
+| `test_cfht_inventory.mjs` | `s_region` coverage counting. |
+| `test_decam_cfht_fixes.mjs`, `test_ps1_fixes.mjs`, `test_rubin_fixes.mjs`, `test_sim_fixes.mjs` | Regression tests for the audit fixes (frames, ephemeris, SkyBoT failure handling, epoch-blink logic). |
+
+### Earlier experiments (kept for reference)
+
+Before focusing on CFHT, the project prototyped the same scanner on other data:
+Pan-STARRS1 warps (`fetch_option_b.mjs`, `option_b_shift_and_stack.mjs`, `blind_scanner_v1.mjs`, `wild_scan_fetch.mjs`, `mosaic_scan.mjs`),
+DECam / NOIRLab archive with a pure-JS RICE_1 decompressor (`decam_scan_fetch.mjs`, `decam_v5_archive.mjs`),
+Rubin alerts via Fink (`rubin_nox_linker.mjs`), Gaia DR4 microlensing feasibility (`probe_schema.mjs`, `feasibility_sim.mjs`)
+and orbital-clustering studies (`etno_*.mjs`, `nox_nbody_constraints.mjs`, `survey_ledger.mjs`).
+
+> [!IMPORTANT]
+> An audit of the pipeline (branch `bugfix/01`) found errors that invalidated **all earlier published results**:
+> SkyBoT query failures reported as "uncataloged", self-test injections leaking into catalogs, an ICRS vs.
+> equinox-of-date frame mix-up, non-linearized PS1 pixels, an under-sampled Scan C grid, and hard-coded summary counts.
+> Those results, including the Rubin "XMM-KBO" candidates and the MPC submission drafts, have been **withdrawn and
+> removed**. The code fixes are covered by the regression tests above. Only the CFHT results listed in this README stand.
+
+---
+
+## Known limitations
+
+- Depth limits per area in the ranking are modelled from exposure time, not measured. Fewer than ~30 reference orbits per area means Poisson errors of ~15%.
+- A 4-day arc constrains distance only weakly (`distRangeAU`). Real orbits need a follow-up epoch.
+- The trial budget (25 000 per scan) is complete for arcs ≲ 7 d. Longer arcs need `--max-trials-*` raised.
+- The matched-filter kernel is fixed (σ = 1.9 px, ~8% SNR loss on CFHT), and the Gaia-G zero point has no colour term.
+- The null test (shuffled epochs) does not probe static-source artefacts. The PS1/Gaia veto covers those.
+
+## Data & acknowledgements
+
+Based on observations obtained with MegaPrime/MegaCam, a joint project of CFHT and CEA/DAPNIA, at the
+Canada-France-Hawaii Telescope (CFHT), which is operated by the National Research Council (NRC) of Canada,
+the Institut National des Sciences de l'Univers of the Centre National de la Recherche Scientifique (CNRS) of France,
+and the University of Hawaii. This research used the facilities of the **Canadian Astronomy Data Centre** operated
+by the National Research Council of Canada with the support of the Canadian Space Agency.
+
+Also uses: Gaia (ESA), Pan-STARRS1 DR2 (MAST), IMCCE SkyBoT, and the Planet Nine reference population of
+Brown & Batygin (2021, AJ 162, 219; 2022, AJ 163, 102).
 
 ## License
-MIT
+
+MIT, see [LICENSE](LICENSE).

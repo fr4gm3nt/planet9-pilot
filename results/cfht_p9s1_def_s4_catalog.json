@@ -1,0 +1,1320 @@
+{
+  "generatedAt": "2026-12-09T09:05:04.762Z",
+  "prefix": "cfht_p9s1_def_s4",
+  "survey": "CFHT MegaCam 3.6m (Maunakea 568)",
+  "version": "v2-soda-wcsfixed",
+  "selfTest": false,
+  "center": {
+    "ra": 81.43168,
+    "dec": 11.44533
+  },
+  "offset": {
+    "ra": 0,
+    "dec": 0
+  },
+  "band": "r",
+  "exposuresUsed": [
+    {
+      "obsId": "1837817",
+      "dateObs": "2015-10-15T10:43:15",
+      "filter": "r",
+      "exptime": 60,
+      "mjd": 57310.44671010579,
+      "timeRef": "mid",
+      "ra": 81.26767300925562,
+      "dec": 11.740184102276558
+    },
+    {
+      "obsId": "1837857",
+      "dateObs": "2015-10-15T13:32:48",
+      "filter": "r",
+      "exptime": 60,
+      "mjd": 57310.56444952153,
+      "timeRef": "mid",
+      "ra": 81.26812173229102,
+      "dec": 11.740232710952057
+    },
+    {
+      "obsId": "1837887",
+      "dateObs": "2015-10-15T14:42:11",
+      "filter": "r",
+      "exptime": 60,
+      "mjd": 57310.612637981016,
+      "timeRef": "mid",
+      "ra": 81.26820872210804,
+      "dec": 11.740254550759175
+    },
+    {
+      "obsId": "1837914",
+      "dateObs": "2015-10-15T15:36:24",
+      "filter": "r",
+      "exptime": 60,
+      "mjd": 57310.65028330579,
+      "timeRef": "mid",
+      "ra": 81.26832465727558,
+      "dec": 11.740256343184498
+    },
+    {
+      "obsId": "1838163",
+      "dateObs": "2015-10-18T10:04:19",
+      "filter": "r",
+      "exptime": 60,
+      "mjd": 57313.41967448843,
+      "timeRef": "mid",
+      "ra": 81.20515821517837,
+      "dec": 11.252372317113057
+    },
+    {
+      "obsId": "1838201",
+      "dateObs": "2015-10-18T11:34:34",
+      "filter": "r",
+      "exptime": 60,
+      "mjd": 57313.48234866365,
+      "timeRef": "mid",
+      "ra": 81.20551093261575,
+      "dec": 11.252282647387972
+    },
+    {
+      "obsId": "1838234",
+      "dateObs": "2015-10-18T13:01:28",
+      "filter": "r",
+      "exptime": 60,
+      "mjd": 57313.542685338885,
+      "timeRef": "mid",
+      "ra": 81.20581506927397,
+      "dec": 11.252262442559513
+    },
+    {
+      "obsId": "1838261",
+      "dateObs": "2015-10-18T14:32:25",
+      "filter": "r",
+      "exptime": 60,
+      "mjd": 57313.60585541157,
+      "timeRef": "mid",
+      "ra": 81.20601824548339,
+      "dec": 11.252248431716467
+    },
+    {
+      "obsId": "1838374",
+      "dateObs": "2015-10-19T10:04:42",
+      "filter": "r",
+      "exptime": 60,
+      "mjd": 57314.41993295949,
+      "timeRef": "mid",
+      "ra": 81.82037820641264,
+      "dec": 11.343744681950781
+    },
+    {
+      "obsId": "1838398",
+      "dateObs": "2015-10-19T11:50:37",
+      "filter": "r",
+      "exptime": 60,
+      "mjd": 57314.49348490995,
+      "timeRef": "mid",
+      "ra": 81.82078435909773,
+      "dec": 11.34368214704854
+    },
+    {
+      "obsId": "1838420",
+      "dateObs": "2015-10-19T13:09:55",
+      "filter": "r",
+      "exptime": 60,
+      "mjd": 57314.54856328264,
+      "timeRef": "mid",
+      "ra": 81.82218746962702,
+      "dec": 11.343215996475664
+    },
+    {
+      "obsId": "1838456",
+      "dateObs": "2015-10-19T14:45:07",
+      "filter": "r",
+      "exptime": 60,
+      "mjd": 57314.61466770417,
+      "timeRef": "mid",
+      "ra": 81.82195314313002,
+      "dec": 11.343190848805875
+    }
+  ],
+  "tiles": [
+    {
+      "tileId": "CFHT_T0_0",
+      "ra": 81.20254,
+      "dec": 11.22074,
+      "warps": 4,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T0_1",
+      "ra": 81.26801,
+      "dec": 11.22074,
+      "warps": 8,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T0_2",
+      "ra": 81.33348,
+      "dec": 11.22074,
+      "warps": 4,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T0_3",
+      "ra": 81.39894,
+      "dec": 11.22074,
+      "warps": 7,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T0_4",
+      "ra": 81.46441,
+      "dec": 11.22074,
+      "warps": 4,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T0_5",
+      "ra": 81.52988,
+      "dec": 11.22074,
+      "warps": 8,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T0_6",
+      "ra": 81.59535,
+      "dec": 11.22074,
+      "warps": 4,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T0_7",
+      "ra": 81.66082,
+      "dec": 11.22074,
+      "warps": 8,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T1_0",
+      "ra": 81.20254,
+      "dec": 11.28491,
+      "warps": 8,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T1_1",
+      "ra": 81.26801,
+      "dec": 11.28491,
+      "warps": 12,
+      "depth5Sigma": 23.78,
+      "astromArcsec": 0.214,
+      "fwhmPx": 2.76,
+      "orbitsTested": {
+        "scanA": 0,
+        "scanB": 19119,
+        "scanC": 4627,
+        "total": 23746
+      },
+      "detections": 0
+    },
+    {
+      "tileId": "CFHT_T1_2",
+      "ra": 81.33348,
+      "dec": 11.28491,
+      "warps": 12,
+      "depth5Sigma": 23.75,
+      "astromArcsec": 0.226,
+      "fwhmPx": 2.99,
+      "orbitsTested": {
+        "scanA": 0,
+        "scanB": 19107,
+        "scanC": 4619,
+        "total": 23726
+      },
+      "detections": 0
+    },
+    {
+      "tileId": "CFHT_T1_3",
+      "ra": 81.39894,
+      "dec": 11.28491,
+      "warps": 12,
+      "depth5Sigma": 23.76,
+      "astromArcsec": 0.356,
+      "fwhmPx": 2.99,
+      "orbitsTested": {
+        "scanA": 0,
+        "scanB": 19101,
+        "scanC": 4614,
+        "total": 23715
+      },
+      "detections": 0
+    },
+    {
+      "tileId": "CFHT_T1_4",
+      "ra": 81.46441,
+      "dec": 11.28491,
+      "warps": 12,
+      "depth5Sigma": 23.7,
+      "astromArcsec": 0.192,
+      "fwhmPx": 2.99,
+      "orbitsTested": {
+        "scanA": 0,
+        "scanB": 19087,
+        "scanC": 4612,
+        "total": 23699
+      },
+      "detections": 0
+    },
+    {
+      "tileId": "CFHT_T1_5",
+      "ra": 81.52988,
+      "dec": 11.28491,
+      "warps": 11,
+      "depth5Sigma": 23.73,
+      "astromArcsec": 0.312,
+      "fwhmPx": 2.99,
+      "orbitsTested": {
+        "scanA": 0,
+        "scanB": 17055,
+        "scanC": 4291,
+        "total": 21346
+      },
+      "detections": 0
+    },
+    {
+      "tileId": "CFHT_T1_6",
+      "ra": 81.59535,
+      "dec": 11.28491,
+      "warps": 11,
+      "depth5Sigma": 23.61,
+      "astromArcsec": 0.275,
+      "fwhmPx": 2.99,
+      "orbitsTested": {
+        "scanA": 0,
+        "scanB": 19071,
+        "scanC": 4606,
+        "total": 23677
+      },
+      "detections": 0
+    },
+    {
+      "tileId": "CFHT_T1_7",
+      "ra": 81.66082,
+      "dec": 11.28491,
+      "warps": 12,
+      "depth5Sigma": 23.68,
+      "astromArcsec": 0.22,
+      "fwhmPx": 2.99,
+      "orbitsTested": {
+        "scanA": 0,
+        "scanB": 19062,
+        "scanC": 4602,
+        "total": 23664
+      },
+      "detections": 0
+    },
+    {
+      "tileId": "CFHT_T2_0",
+      "ra": 81.20254,
+      "dec": 11.34908,
+      "warps": 8,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T2_1",
+      "ra": 81.26801,
+      "dec": 11.34908,
+      "warps": 12,
+      "depth5Sigma": 23.79,
+      "astromArcsec": 0.266,
+      "fwhmPx": 2.99,
+      "orbitsTested": {
+        "scanA": 0,
+        "scanB": 19113,
+        "scanC": 4623,
+        "total": 23736
+      },
+      "detections": 0
+    },
+    {
+      "tileId": "CFHT_T2_2",
+      "ra": 81.33348,
+      "dec": 11.34908,
+      "warps": 12,
+      "depth5Sigma": 23.77,
+      "astromArcsec": 0.208,
+      "fwhmPx": 2.76,
+      "orbitsTested": {
+        "scanA": 0,
+        "scanB": 19103,
+        "scanC": 4617,
+        "total": 23720
+      },
+      "detections": 0
+    },
+    {
+      "tileId": "CFHT_T2_3",
+      "ra": 81.39894,
+      "dec": 11.34908,
+      "warps": 12,
+      "depth5Sigma": 23.75,
+      "astromArcsec": 0.419,
+      "fwhmPx": 2.99,
+      "orbitsTested": {
+        "scanA": 0,
+        "scanB": 19093,
+        "scanC": 4615,
+        "total": 23708
+      },
+      "detections": 0
+    },
+    {
+      "tileId": "CFHT_T2_4",
+      "ra": 81.46441,
+      "dec": 11.34908,
+      "warps": 12,
+      "depth5Sigma": 23.76,
+      "astromArcsec": 0.156,
+      "fwhmPx": 2.99,
+      "orbitsTested": {
+        "scanA": 0,
+        "scanB": 19086,
+        "scanC": 4612,
+        "total": 23698
+      },
+      "detections": 0
+    },
+    {
+      "tileId": "CFHT_T2_5",
+      "ra": 81.52988,
+      "dec": 11.34908,
+      "warps": 12,
+      "depth5Sigma": 23.7,
+      "astromArcsec": 0.226,
+      "fwhmPx": 2.99,
+      "orbitsTested": {
+        "scanA": 0,
+        "scanB": 19074,
+        "scanC": 4609,
+        "total": 23683
+      },
+      "detections": 0
+    },
+    {
+      "tileId": "CFHT_T2_6",
+      "ra": 81.59535,
+      "dec": 11.34908,
+      "warps": 12,
+      "depth5Sigma": 23.72,
+      "astromArcsec": 0.198,
+      "fwhmPx": 2.99,
+      "orbitsTested": {
+        "scanA": 0,
+        "scanB": 19069,
+        "scanC": 4607,
+        "total": 23676
+      },
+      "detections": 0
+    },
+    {
+      "tileId": "CFHT_T2_7",
+      "ra": 81.66082,
+      "dec": 11.34908,
+      "warps": 12,
+      "depth5Sigma": 23.71,
+      "astromArcsec": 0.186,
+      "fwhmPx": 2.99,
+      "orbitsTested": {
+        "scanA": 0,
+        "scanB": 19061,
+        "scanC": 4602,
+        "total": 23663
+      },
+      "detections": 0
+    },
+    {
+      "tileId": "CFHT_T3_0",
+      "ra": 81.20254,
+      "dec": 11.41324,
+      "warps": 8,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T3_1",
+      "ra": 81.26801,
+      "dec": 11.41324,
+      "warps": 12,
+      "depth5Sigma": 23.79,
+      "astromArcsec": 0.244,
+      "fwhmPx": 2.76,
+      "orbitsTested": {
+        "scanA": 0,
+        "scanB": 19111,
+        "scanC": 4622,
+        "total": 23733
+      },
+      "detections": 0
+    },
+    {
+      "tileId": "CFHT_T3_2",
+      "ra": 81.33348,
+      "dec": 11.41324,
+      "warps": 12,
+      "depth5Sigma": 23.81,
+      "astromArcsec": 0.21,
+      "fwhmPx": 2.76,
+      "orbitsTested": {
+        "scanA": 0,
+        "scanB": 19098,
+        "scanC": 4618,
+        "total": 23716
+      },
+      "detections": 0
+    },
+    {
+      "tileId": "CFHT_T3_3",
+      "ra": 81.39894,
+      "dec": 11.41324,
+      "warps": 12,
+      "depth5Sigma": 23.81,
+      "astromArcsec": 0.197,
+      "fwhmPx": 2.76,
+      "orbitsTested": {
+        "scanA": 0,
+        "scanB": 19093,
+        "scanC": 4616,
+        "total": 23709
+      },
+      "detections": 0
+    },
+    {
+      "tileId": "CFHT_T3_4",
+      "ra": 81.46441,
+      "dec": 11.41324,
+      "warps": 12,
+      "depth5Sigma": 23.77,
+      "astromArcsec": 0.223,
+      "fwhmPx": 2.99,
+      "orbitsTested": {
+        "scanA": 0,
+        "scanB": 19084,
+        "scanC": 4612,
+        "total": 23696
+      },
+      "detections": 0
+    },
+    {
+      "tileId": "CFHT_T3_5",
+      "ra": 81.52988,
+      "dec": 11.41324,
+      "warps": 12,
+      "depth5Sigma": 23.78,
+      "astromArcsec": 0.183,
+      "fwhmPx": 2.99,
+      "orbitsTested": {
+        "scanA": 0,
+        "scanB": 19075,
+        "scanC": 4609,
+        "total": 23684
+      },
+      "detections": 0
+    },
+    {
+      "tileId": "CFHT_T3_6",
+      "ra": 81.59535,
+      "dec": 11.41324,
+      "warps": 12,
+      "depth5Sigma": 23.74,
+      "astromArcsec": 0.245,
+      "fwhmPx": 2.99,
+      "orbitsTested": {
+        "scanA": 0,
+        "scanB": 19065,
+        "scanC": 4606,
+        "total": 23671
+      },
+      "detections": 0
+    },
+    {
+      "tileId": "CFHT_T3_7",
+      "ra": 81.66082,
+      "dec": 11.41324,
+      "warps": 12,
+      "depth5Sigma": 23.69,
+      "astromArcsec": 0.201,
+      "fwhmPx": 2.99,
+      "orbitsTested": {
+        "scanA": 0,
+        "scanB": 19059,
+        "scanC": 4605,
+        "total": 23664
+      },
+      "detections": 0
+    },
+    {
+      "tileId": "CFHT_T4_0",
+      "ra": 81.20254,
+      "dec": 11.47741,
+      "warps": 8,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T4_1",
+      "ra": 81.26801,
+      "dec": 11.47741,
+      "warps": 12,
+      "depth5Sigma": 23.79,
+      "astromArcsec": 0.435,
+      "fwhmPx": 2.76,
+      "orbitsTested": {
+        "scanA": 0,
+        "scanB": 19110,
+        "scanC": 4620,
+        "total": 23730
+      },
+      "detections": 0
+    },
+    {
+      "tileId": "CFHT_T4_2",
+      "ra": 81.33348,
+      "dec": 11.47741,
+      "warps": 12,
+      "depth5Sigma": 23.8,
+      "astromArcsec": 0.273,
+      "fwhmPx": 2.76,
+      "orbitsTested": {
+        "scanA": 0,
+        "scanB": 19098,
+        "scanC": 4618,
+        "total": 23716
+      },
+      "detections": 0
+    },
+    {
+      "tileId": "CFHT_T4_3",
+      "ra": 81.39894,
+      "dec": 11.47741,
+      "warps": 12,
+      "depth5Sigma": 23.77,
+      "astromArcsec": 0.366,
+      "fwhmPx": 2.99,
+      "orbitsTested": {
+        "scanA": 0,
+        "scanB": 19092,
+        "scanC": 4612,
+        "total": 23704
+      },
+      "detections": 0
+    },
+    {
+      "tileId": "CFHT_T4_4",
+      "ra": 81.46441,
+      "dec": 11.47741,
+      "warps": 12,
+      "depth5Sigma": 23.75,
+      "astromArcsec": 0.305,
+      "fwhmPx": 2.76,
+      "orbitsTested": {
+        "scanA": 0,
+        "scanB": 19077,
+        "scanC": 4610,
+        "total": 23687
+      },
+      "detections": 0
+    },
+    {
+      "tileId": "CFHT_T4_5",
+      "ra": 81.52988,
+      "dec": 11.47741,
+      "warps": 12,
+      "depth5Sigma": 23.79,
+      "astromArcsec": 0.261,
+      "fwhmPx": 2.99,
+      "orbitsTested": {
+        "scanA": 0,
+        "scanB": 19069,
+        "scanC": 4607,
+        "total": 23676
+      },
+      "detections": 0
+    },
+    {
+      "tileId": "CFHT_T4_6",
+      "ra": 81.59535,
+      "dec": 11.47741,
+      "warps": 12,
+      "depth5Sigma": 23.69,
+      "astromArcsec": 0.374,
+      "fwhmPx": 2.99,
+      "orbitsTested": {
+        "scanA": 0,
+        "scanB": 19061,
+        "scanC": 4607,
+        "total": 23668
+      },
+      "detections": 0
+    },
+    {
+      "tileId": "CFHT_T4_7",
+      "ra": 81.66082,
+      "dec": 11.47741,
+      "warps": 12,
+      "depth5Sigma": 23.66,
+      "astromArcsec": 0.24,
+      "fwhmPx": 2.99,
+      "orbitsTested": {
+        "scanA": 0,
+        "scanB": 19050,
+        "scanC": 4606,
+        "total": 23656
+      },
+      "detections": 0
+    },
+    {
+      "tileId": "CFHT_T5_0",
+      "ra": 81.20254,
+      "dec": 11.54158,
+      "warps": 8,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T5_1",
+      "ra": 81.26801,
+      "dec": 11.54158,
+      "warps": 12,
+      "depth5Sigma": 23.77,
+      "astromArcsec": 0.226,
+      "fwhmPx": 2.76,
+      "orbitsTested": {
+        "scanA": 0,
+        "scanB": 19106,
+        "scanC": 4619,
+        "total": 23725
+      },
+      "detections": 0
+    },
+    {
+      "tileId": "CFHT_T5_2",
+      "ra": 81.33348,
+      "dec": 11.54158,
+      "warps": 12,
+      "depth5Sigma": 23.8,
+      "astromArcsec": 0.292,
+      "fwhmPx": 2.76,
+      "orbitsTested": {
+        "scanA": 0,
+        "scanB": 19096,
+        "scanC": 4617,
+        "total": 23713
+      },
+      "detections": 0
+    },
+    {
+      "tileId": "CFHT_T5_3",
+      "ra": 81.39894,
+      "dec": 11.54158,
+      "warps": 0,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T5_4",
+      "ra": 81.46441,
+      "dec": 11.54158,
+      "warps": 0,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T5_5",
+      "ra": 81.52988,
+      "dec": 11.54158,
+      "warps": 0,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T5_6",
+      "ra": 81.59535,
+      "dec": 11.54158,
+      "warps": 0,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T5_7",
+      "ra": 81.66082,
+      "dec": 11.54158,
+      "warps": 0,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T6_0",
+      "ra": 81.20254,
+      "dec": 11.60574,
+      "warps": 0,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T6_1",
+      "ra": 81.26801,
+      "dec": 11.60574,
+      "warps": 0,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T6_2",
+      "ra": 81.33348,
+      "dec": 11.60574,
+      "warps": 0,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T6_3",
+      "ra": 81.39894,
+      "dec": 11.60574,
+      "warps": 0,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T6_4",
+      "ra": 81.46441,
+      "dec": 11.60574,
+      "warps": 0,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T6_5",
+      "ra": 81.52988,
+      "dec": 11.60574,
+      "warps": 0,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T6_6",
+      "ra": 81.59535,
+      "dec": 11.60574,
+      "warps": 0,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T6_7",
+      "ra": 81.66082,
+      "dec": 11.60574,
+      "warps": 0,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T7_0",
+      "ra": 81.20254,
+      "dec": 11.66991,
+      "warps": 0,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T7_1",
+      "ra": 81.26801,
+      "dec": 11.66991,
+      "warps": 0,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T7_2",
+      "ra": 81.33348,
+      "dec": 11.66991,
+      "warps": 0,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T7_3",
+      "ra": 81.39894,
+      "dec": 11.66991,
+      "warps": 0,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T7_4",
+      "ra": 81.46441,
+      "dec": 11.66991,
+      "warps": 0,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T7_5",
+      "ra": 81.52988,
+      "dec": 11.66991,
+      "warps": 0,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T7_6",
+      "ra": 81.59535,
+      "dec": 11.66991,
+      "warps": 0,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    },
+    {
+      "tileId": "CFHT_T7_7",
+      "ra": 81.66082,
+      "dec": 11.66991,
+      "warps": 0,
+      "orbitsTested": {
+        "scanB": 0,
+        "scanC": 0,
+        "total": 0
+      }
+    }
+  ],
+  "blindDetections": [],
+  "skybotObjects": [
+    {
+      "num": "-",
+      "name": "2013 NO44",
+      "raDeg": 81.29948875000001,
+      "decDeg": 11.259267777777778,
+      "objClass": "MB>Outer",
+      "vMag": 24,
+      "dRaArcsecHr": -7.2293,
+      "dDecArcsecHr": -3.952,
+      "geoDistAU": 3.30130760101,
+      "helioDistAU": 3.93814826104,
+      "epochMjd": 57314.41993295949
+    },
+    {
+      "num": "-",
+      "name": "2025 PW127",
+      "raDeg": 81.44702625000001,
+      "decDeg": 11.22163361111111,
+      "objClass": "MB>Outer",
+      "vMag": 22.7,
+      "dRaArcsecHr": -1.2073,
+      "dDecArcsecHr": -6.521,
+      "geoDistAU": 2.4520492748,
+      "helioDistAU": 3.10063998047,
+      "epochMjd": 57313.41967448843
+    },
+    {
+      "num": "-",
+      "name": "2015 XA85",
+      "raDeg": 81.26805041666667,
+      "decDeg": 11.43104222222222,
+      "objClass": "MB>Outer",
+      "vMag": 21,
+      "dRaArcsecHr": 12.8263,
+      "dDecArcsecHr": -19.438,
+      "geoDistAU": 1.57776649042,
+      "helioDistAU": 2.24450557771,
+      "epochMjd": 57310.44671010579
+    },
+    {
+      "num": "-",
+      "name": "2019 RB95",
+      "raDeg": 81.59651166666667,
+      "decDeg": 11.454170277777777,
+      "objClass": "MB>Outer",
+      "vMag": 23.1,
+      "dRaArcsecHr": 1.2224,
+      "dDecArcsecHr": -10.219,
+      "geoDistAU": 2.30050844299,
+      "helioDistAU": 2.92066648903,
+      "epochMjd": 57310.44671010579
+    },
+    {
+      "num": "-",
+      "name": "2007 EL87",
+      "raDeg": 81.25907083333334,
+      "decDeg": 11.420651388888889,
+      "objClass": "MB>Outer",
+      "vMag": 23.3,
+      "dRaArcsecHr": -1.9781,
+      "dDecArcsecHr": -8.318,
+      "geoDistAU": 2.97713028819,
+      "helioDistAU": 3.5764118416,
+      "epochMjd": 57310.44671010579
+    },
+    {
+      "num": "-",
+      "name": "2015 XA477",
+      "raDeg": 81.42352833333334,
+      "decDeg": 11.245221388888888,
+      "objClass": "MB>Outer",
+      "vMag": 22.6,
+      "dRaArcsecHr": 4.4196,
+      "dDecArcsecHr": -11.953,
+      "geoDistAU": 2.32679368483,
+      "helioDistAU": 2.947652112,
+      "epochMjd": 57310.44671010579
+    },
+    {
+      "num": "13903",
+      "name": "Darrylwatanabe",
+      "raDeg": 81.32844625,
+      "decDeg": 11.266296944444445,
+      "objClass": "MB>Middle",
+      "vMag": 19.7,
+      "dRaArcsecHr": -2.4813,
+      "dDecArcsecHr": -11.959,
+      "geoDistAU": 2.47402143945,
+      "helioDistAU": 3.08979208435,
+      "epochMjd": 57310.44671010579
+    },
+    {
+      "num": "602877",
+      "name": "2014 SU53",
+      "raDeg": 81.49472583333333,
+      "decDeg": 11.415766666666666,
+      "objClass": "MB>Middle",
+      "vMag": 23,
+      "dRaArcsecHr": -4.5667,
+      "dDecArcsecHr": -7.006,
+      "geoDistAU": 2.51225102085,
+      "helioDistAU": 3.16921918614,
+      "epochMjd": 57314.41993295949
+    },
+    {
+      "num": "327585",
+      "name": "2006 DT144",
+      "raDeg": 81.63915916666667,
+      "decDeg": 11.3991625,
+      "objClass": "MB>Outer",
+      "vMag": 21.7,
+      "dRaArcsecHr": 0.5757,
+      "dDecArcsecHr": -8.048,
+      "geoDistAU": 2.72033182167,
+      "helioDistAU": 3.32322952751,
+      "epochMjd": 57310.44671010579
+    },
+    {
+      "num": "486370",
+      "name": "2013 DF7",
+      "raDeg": 81.63334166666668,
+      "decDeg": 11.351360833333333,
+      "objClass": "MB>Inner",
+      "vMag": 22.6,
+      "dRaArcsecHr": 1.0924,
+      "dDecArcsecHr": -7.562,
+      "geoDistAU": 2.2010507376,
+      "helioDistAU": 2.82538161432,
+      "epochMjd": 57310.44671010579
+    },
+    {
+      "num": "733191",
+      "name": "2014 QJ78",
+      "raDeg": 81.23099958333334,
+      "decDeg": 11.339521388888889,
+      "objClass": "MB>Middle",
+      "vMag": 22.3,
+      "dRaArcsecHr": 2.7451,
+      "dDecArcsecHr": -11.275,
+      "geoDistAU": 2.14087555007,
+      "helioDistAU": 2.77279983305,
+      "epochMjd": 57310.44671010579
+    },
+    {
+      "num": "214808",
+      "name": "2006 UX226",
+      "raDeg": 81.40867,
+      "decDeg": 11.213453888888889,
+      "objClass": "MB>Middle",
+      "vMag": 20.9,
+      "dRaArcsecHr": 5.6039,
+      "dDecArcsecHr": -16.011,
+      "geoDistAU": 1.94609962026,
+      "helioDistAU": 2.58644016386,
+      "epochMjd": 57310.44671010579
+    },
+    {
+      "num": "-",
+      "name": "2015 UT110",
+      "raDeg": 81.39432375000001,
+      "decDeg": 11.20981361111111,
+      "objClass": "MB>Outer",
+      "vMag": 22.8,
+      "dRaArcsecHr": 1.2873,
+      "dDecArcsecHr": -7.561,
+      "geoDistAU": 2.63552424707,
+      "helioDistAU": 3.24427682844,
+      "epochMjd": 57310.44671010579
+    },
+    {
+      "num": "156606",
+      "name": "2002 GV85",
+      "raDeg": 81.18521625000001,
+      "decDeg": 11.5020675,
+      "objClass": "MB>Outer",
+      "vMag": 20.6,
+      "dRaArcsecHr": 0.4352,
+      "dDecArcsecHr": -9.943,
+      "geoDistAU": 2.53135035386,
+      "helioDistAU": 3.1467255279,
+      "epochMjd": 57310.44671010579
+    },
+    {
+      "num": "774003",
+      "name": "2000 CA157",
+      "raDeg": 81.56996166666667,
+      "decDeg": 11.4508625,
+      "objClass": "MB>Middle",
+      "vMag": 21.9,
+      "dRaArcsecHr": 11.2181,
+      "dDecArcsecHr": -8.128,
+      "geoDistAU": 1.47031375904,
+      "helioDistAU": 2.18055520244,
+      "epochMjd": 57314.41993295949
+    },
+    {
+      "num": "-",
+      "name": "2015 XP81",
+      "raDeg": 81.64350708333333,
+      "decDeg": 11.351226666666665,
+      "objClass": "MB>Inner",
+      "vMag": 21.8,
+      "dRaArcsecHr": 15.866,
+      "dDecArcsecHr": -17.715,
+      "geoDistAU": 1.27976357302,
+      "helioDistAU": 2.00508693325,
+      "epochMjd": 57314.41993295949
+    },
+    {
+      "num": "561968",
+      "name": "2015 XA10",
+      "raDeg": 81.34166750000001,
+      "decDeg": 11.475566111111112,
+      "objClass": "MB>Middle",
+      "vMag": 21.3,
+      "dRaArcsecHr": 3.5882,
+      "dDecArcsecHr": -13.634,
+      "geoDistAU": 1.54506382974,
+      "helioDistAU": 2.25204587676,
+      "epochMjd": 57314.41993295949
+    },
+    {
+      "num": "753180",
+      "name": "2015 XF85",
+      "raDeg": 81.62298958333334,
+      "decDeg": 11.457972777777776,
+      "objClass": "MB>Middle",
+      "vMag": 21.2,
+      "dRaArcsecHr": 16.8871,
+      "dDecArcsecHr": -21.204,
+      "geoDistAU": 1.30312632178,
+      "helioDistAU": 2.02661586864,
+      "epochMjd": 57314.41993295949
+    },
+    {
+      "num": "44306",
+      "name": "1998 QC104",
+      "raDeg": 81.24258083333334,
+      "decDeg": 11.453937777777776,
+      "objClass": "MB>Middle",
+      "vMag": 19.9,
+      "dRaArcsecHr": -2.8104,
+      "dDecArcsecHr": -8.646,
+      "geoDistAU": 1.95487079736,
+      "helioDistAU": 2.63822900995,
+      "epochMjd": 57314.41993295949
+    },
+    {
+      "num": "251108",
+      "name": "2006 SJ295",
+      "raDeg": 81.65609958333334,
+      "decDeg": 11.350775833333334,
+      "objClass": "MB>Middle",
+      "vMag": 21,
+      "dRaArcsecHr": 2.3767,
+      "dDecArcsecHr": -14.692,
+      "geoDistAU": 1.99954868472,
+      "helioDistAU": 2.67619549264,
+      "epochMjd": 57314.41993295949
+    },
+    {
+      "num": "562028",
+      "name": "2015 XR80",
+      "raDeg": 81.66881375000001,
+      "decDeg": 11.390354444444444,
+      "objClass": "MB>Middle",
+      "vMag": 21.2,
+      "dRaArcsecHr": 8.6131,
+      "dDecArcsecHr": -19.738,
+      "geoDistAU": 1.49282250259,
+      "helioDistAU": 2.19100028081,
+      "epochMjd": 57313.41967448843
+    },
+    {
+      "num": "-",
+      "name": "2026 PG6",
+      "raDeg": 81.39637791666667,
+      "decDeg": 11.60679611111111,
+      "objClass": "NEA>Amor",
+      "vMag": 26.6,
+      "dRaArcsecHr": -16.2817,
+      "dDecArcsecHr": -14.67,
+      "geoDistAU": 1.10960677968,
+      "helioDistAU": 1.85401562663,
+      "epochMjd": 57314.41993295949
+    },
+    {
+      "num": "675398",
+      "name": "2015 XP1",
+      "raDeg": 81.40569208333335,
+      "decDeg": 11.231713888888889,
+      "objClass": "Mars-Crosser",
+      "vMag": 20.9,
+      "dRaArcsecHr": 30.451,
+      "dDecArcsecHr": -67.8,
+      "geoDistAU": 0.83661724678,
+      "helioDistAU": 1.61446960862,
+      "epochMjd": 57314.41993295949
+    },
+    {
+      "num": "-",
+      "name": "2015 XZ185",
+      "raDeg": 81.60211125000001,
+      "decDeg": 11.598237222222222,
+      "objClass": "MB>Outer",
+      "vMag": 22.5,
+      "dRaArcsecHr": -1.4906,
+      "dDecArcsecHr": -9.549,
+      "geoDistAU": 2.49999295899,
+      "helioDistAU": 3.15634400633,
+      "epochMjd": 57314.41993295949
+    }
+  ],
+  "summary": {
+    "tilesCompleted": 30,
+    "activeTiles": 30,
+    "totalOrbitsTested": 708605,
+    "scanB": 570545,
+    "scanC": 138060,
+    "ghostsRejected": 0,
+    "blindDetections": 0,
+    "skybotUniqueObjects": 24,
+    "runtimeMin": 294.53
+  }
+}

@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { eclToInv } from "./nox_nbody_constraints.mjs"; // invariable-plane rotation
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEG = Math.PI / 180;
@@ -19,11 +20,12 @@ function parseMpcorbLine(line) {
   const e = parseFloat(line.slice(70, 79));     // Eccentricity
   const a = parseFloat(line.slice(92, 103));    // Semimajor axis (AU)
   const name = line.slice(166, 194).trim() || desig;
+  const nOpp = parseInt(line.slice(123, 126).trim(), 10) || 0; // number of oppositions
   if (!Number.isFinite(a) || !Number.isFinite(e) || !Number.isFinite(omega) || !Number.isFinite(Omega)) return null;
   const q = a * (1 - e);
   const Q = a * (1 + e);
   const varpi = ((Omega + omega) % 360 + 360) % 360;
-  return { desig, name, H, a, e, q, Q, inc, Omega, omega, varpi };
+  return { desig, name, H, a, e, q, Q, inc, Omega, omega, varpi, nOpp };
 }
 
 function rayleighTest(anglesDeg) {
@@ -84,24 +86,28 @@ async function main() {
 
   const ours = JSON.parse(fs.readFileSync(path.join(__dirname, "results", "precovery_3opp_orbits.json"), "utf8"));
 
-  // Populations
-  const etnoAll = objs.filter((o) => o.a >= 150 && o.q >= 30);
-  const etnoDet = objs.filter((o) => o.a >= 150 && o.q >= 38);
-  const etno250 = objs.filter((o) => o.a >= 250 && o.q >= 38);
-  const outerDet = objs.filter((o) => o.a >= 80 && o.q >= 38);
-  const sednoids = objs.filter((o) => o.a >= 150 && o.q >= 50);
+  // Populations. Quality cuts match etno_deep_analysis.mjs "etnoMulti": >= 2 oppositions and i <= 40 deg.
+  // (1-opposition orbits are poorly constrained survey artifacts and are excluded from every headline statistic.)
+  const clean = objs.filter((o) => o.nOpp >= 2 && o.inc <= 40);
+  const etnoAll = clean.filter((o) => o.a >= 150 && o.q >= 30);
+  const etnoDet = clean.filter((o) => o.a >= 150 && o.q >= 38);
+  const etno250 = clean.filter((o) => o.a >= 250 && o.q >= 38);
+  const outerDet = clean.filter((o) => o.a >= 80 && o.q >= 38);
+  const sednoids = objs.filter((o) => o.a >= 150 && o.q >= 50 && o.nOpp >= 2);
+  const etnoDetRaw = objs.filter((o) => o.a >= 150 && o.q >= 38); // uncleaned, for reference only
 
   const rAll = rayleighTest(etnoAll.map((o) => o.varpi));
   const rDet = rayleighTest(etnoDet.map((o) => o.varpi));
   const r250 = rayleighTest(etno250.map((o) => o.varpi));
   const rOut = rayleighTest(outerDet.map((o) => o.varpi));
+  const rDetRaw = rayleighTest(etnoDetRaw.map((o) => o.varpi));
 
-  // Mean orbital pole of high-q ETNOs (a>=150, q>=38) -> predicts Nox orbital plane inclination & node!
+  // Mean orbital pole of cleaned high-q ETNOs, w.r.t. the INVARIABLE plane
   let pxSum = 0, pySum = 0;
   for (const o of etnoDet) {
-    // Pole vector horizontal components: (sin i sin Omega, -sin i cos Omega)
-    pxSum += Math.sin(o.inc * DEG) * Math.sin(o.Omega * DEG);
-    pySum += -Math.sin(o.inc * DEG) * Math.cos(o.Omega * DEG);
+    const [x, y] = eclToInv([Math.sin(o.inc * DEG) * Math.sin(o.Omega * DEG), -Math.sin(o.inc * DEG) * Math.cos(o.Omega * DEG), Math.cos(o.inc * DEG)]);
+    pxSum += x;
+    pySum += y;
   }
   const meanPoleMag = Math.hypot(pxSum, pySum) / Math.max(1, etnoDet.length);
   const meanPoleInc = Math.asin(Math.min(1, meanPoleMag)) / DEG;
@@ -110,18 +116,20 @@ async function main() {
   // Nox aphelion direction: anti-aligned with Nox perihelion (varpi_Nox ≈ meanVarpi_ETNO + 180°),
   // so Nox APHELION (where it spends ~80% of its orbit!) sits RIGHT NEAR lambda_aph ≈ meanVarpi_ETNO!
   const noxAphLon = rDet.meanDeg;
-  // Ecliptic latitude of Nox aphelion if i_P9 ≈ 16° and Omega_P9 ≈ 95° (Batygin & Brown 2021)
-  const noxAphLat = Math.asin(Math.sin(16 * DEG) * Math.sin((noxAphLon - 95) * DEG)) / DEG;
+  // Ecliptic latitude of the point at ecliptic longitude noxAphLon on an ASSUMED P9 plane (i=16°, Omega=95°, BB21):
+  // tan(beta) = tan(i) sin(lon - Omega) (exact for a great circle; asin(sin i sin(.)) needs the argument of latitude).
+  const noxAphLat = Math.atan(Math.tan(16 * DEG) * Math.sin((noxAphLon - 95) * DEG)) / DEG;
   const noxAphEq = eclToEq(noxAphLon, noxAphLat);
   const noxAphEqZero = eclToEq(noxAphLon, 0);
 
   console.log(`\n=== LIVE MPC ETNO GRAVITATIONAL FINGERPRINT (${objs.length} distant bodies) ===`);
   console.log(`  Outer Detached (a>=80,  q>=38): N=${rOut.n.toString().padStart(3)} | <varpi>=${rOut.meanDeg.toFixed(1)}° | R=${rOut.R.toFixed(3)} | p=${rOut.pVal.toExponential(2)}`);
   console.log(`  ETNO All       (a>=150, q>=30): N=${rAll.n.toString().padStart(3)} | <varpi>=${rAll.meanDeg.toFixed(1)}° | R=${rAll.R.toFixed(3)} | p=${rAll.pVal.toExponential(2)}`);
+  console.log(`  (all rows: nOpp>=2, i<=40 cleaned; uncleaned a>=150,q>=38: N=${rDetRaw.n}, <varpi>=${rDetRaw.meanDeg.toFixed(1)}°, p=${rDetRaw.pVal.toExponential(2)} — reference only)`);
   console.log(`  ETNO Detached  (a>=150, q>=38): N=${rDet.n.toString().padStart(3)} | <varpi>=${rDet.meanDeg.toFixed(1)}° | R=${rDet.R.toFixed(3)} | p=${rDet.pVal.toExponential(2)}`);
   console.log(`  Extreme 250+   (a>=250, q>=38): N=${r250.n.toString().padStart(3)} | <varpi>=${r250.meanDeg.toFixed(1)}° | R=${r250.R.toFixed(3)} | p=${r250.pVal.toExponential(2)}`);
   console.log(`  Sednoids       (a>=150, q>=50): N=${sednoids.length} (${sednoids.map((s) => `${s.name}(a=${s.a.toFixed(0)},q=${s.q.toFixed(0)},ϖ=${s.varpi.toFixed(0)}°)`).join(", ")})`);
-  console.log(`  Mean ETNO Pole tilt: i_pole≈${meanPoleInc.toFixed(1)}° | Omega_mean≈${meanNode.toFixed(1)}°`);
+  console.log(`  Mean ETNO Pole tilt (w.r.t. invariable plane): i_pole≈${meanPoleInc.toFixed(1)}° | node (inv. frame)≈${meanNode.toFixed(1)}°`);
   console.log(`  PREDICTED NOX APHELION HOTSPOT (lambda≈${noxAphLon.toFixed(1)}°):`);
   console.log(`    On ecliptic (b=0°):          RA=${noxAphEqZero.ra.toFixed(1)}°, Dec=${noxAphEqZero.dec.toFixed(1)}°`);
   const noxConst = constellationHint(noxAphEq.ra, noxAphEq.dec);
@@ -138,7 +146,7 @@ async function main() {
   const W = 1240, H = 740;
   let svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="background:#0b1120;font-family:Segoe UI,Arial,sans-serif">`;
   svg += `<text x="${W / 2}" y="34" text-anchor="middle" fill="#f8fafc" font-size="21" font-weight="bold">OUTER SOLAR SYSTEM GRAVITATIONAL FINGERPRINT — LIVE MPC CATALOG (${objs.length.toLocaleString()} TNOs)</text>`;
-  svg += `<text x="${W / 2}" y="58" text-anchor="middle" fill="#38bdf8" font-size="13">ETNO Perihelion Clustering (a ≥ 150 AU, q ≥ 38 AU: N = ${rDet.n}, ⟨ϖ⟩ = ${rDet.meanDeg.toFixed(1)}°, p = ${rDet.pVal.toExponential(1)}) + planet9-pilot 3-Opposition Discoveries</text>`;
+  svg += `<text x="${W / 2}" y="58" text-anchor="middle" fill="#38bdf8" font-size="13">ETNO Perihelion Clustering (a ≥ 150 AU, q ≥ 38 AU, nOpp ≥ 2, i ≤ 40°: N = ${rDet.n}, ⟨ϖ⟩ = ${rDet.meanDeg.toFixed(1)}°, p = ${rDet.pVal.toExponential(1)}) + planet9-pilot 3-Opposition Discoveries</text>`;
 
   // ---- PANEL 1 (LEFT): POLAR ECLIPTIC MAP OF (a, varpi) ----
   const pcx = 320, pcy = 395, pR = 245;
@@ -180,7 +188,7 @@ async function main() {
   // Mean ETNO clustering vector arrow
   const mRad = rDet.meanDeg * DEG, mLen = pR * 0.92;
   svg += `<line x1="${pcx}" y1="${pcy}" x2="${(pcx + mLen * Math.cos(mRad)).toFixed(1)}" y2="${(pcy - mLen * Math.sin(mRad)).toFixed(1)}" stroke="#38bdf8" stroke-width="2.6"/>`;
-  svg += `<text x="${(pcx + (mLen - 35) * Math.cos(mRad) + 8).toFixed(1)}" y="${(pcy - (mLen - 35) * Math.sin(mRad) - 8).toFixed(1)}" fill="#38bdf8" font-size="11.5" font-weight="bold">⟨ϖ⟩ = ${rDet.meanDeg.toFixed(0)}° (Nox Aphelion!)</text>`;
+  svg += `<text x="${(pcx + (mLen - 35) * Math.cos(mRad) + 8).toFixed(1)}" y="${(pcy - (mLen - 35) * Math.sin(mRad) - 8).toFixed(1)}" fill="#38bdf8" font-size="11.5" font-weight="bold">⟨ϖ⟩ = ${rDet.meanDeg.toFixed(0)}° (assumed Nox aphelion dir.)</text>`;
 
   // Plot our 4 confirmed 3-opposition objects!
   for (const u of ours) {
@@ -189,7 +197,7 @@ async function main() {
     const is5 = u.id === "XMM-KBO-5";
     svg += `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${is5 ? 7 : 4.5}" fill="#38ef7d" stroke="#ffffff" stroke-width="${is5 ? 2 : 1.2}"/>`;
     if (is5) {
-      svg += `<text x="${(px + 10).toFixed(1)}" y="${(py + 4).toFixed(1)}" fill="#38ef7d" font-size="12" font-weight="bold">★ XMM-KBO-5 (96.7 AU, ϖ=15°)</text>`;
+      svg += `<text x="${(px + 10).toFixed(1)}" y="${(py + 4).toFixed(1)}" fill="#38ef7d" font-size="12" font-weight="bold">★ XMM-KBO-5 (${u.orbit3Opp.a_AU.toFixed(1)} AU, ϖ=${u.orbit3Opp.varpi_deg.toFixed(0)}°)</text>`;
     }
   }
   // Legend Panel 1
@@ -197,7 +205,7 @@ async function main() {
   svg += `<circle cx="6" cy="0" r="4.5" fill="#f43f5e"/><text x="16" y="4">Sednoids (q≥50, N=${sednoids.length})</text>`;
   svg += `<circle cx="165" cy="0" r="3.8" fill="#fbbf24"/><text x="175" y="4">ETNO (a≥150,q≥38, N=${rDet.n})</text>`;
   svg += `<circle cx="355" cy="0" r="3" fill="#64748b"/><text x="365" y="4">Detached 80–150 AU</text>`;
-  svg += `<circle cx="490" cy="0" r="5" fill="#38ef7d" stroke="#fff"/><text x="501" y="4">Ours (4)</text>`;
+  svg += `<circle cx="490" cy="0" r="5" fill="#38ef7d" stroke="#fff"/><text x="501" y="4">Ours (${ours.length})</text>`;
   svg += `</g>`;
 
   // ---- PANEL 2 (TOP RIGHT): a vs q ORBITAL ARCHITECTURE ----
@@ -245,7 +253,7 @@ async function main() {
   // ---- PANEL 3 (BOTTOM RIGHT): VARPI HISTOGRAM + NOX TARGET BOX ----
   const y3 = 402, h3 = 314;
   svg += `<rect x="${x2}" y="${y3}" width="${w2}" height="${h3}" rx="12" fill="#0f172a" stroke="#1e293b" stroke-width="1.5"/>`;
-  svg += `<text x="${x2 + w2 / 2}" y="${y3 + 26}" text-anchor="middle" fill="#f8fafc" font-size="14.5" font-weight="bold">3. ETNO Clustering Histogram (a ≥ 150 AU, q ≥ 38 AU) &amp; Nox Sky Hotspot</text>`;
+  svg += `<text x="${x2 + w2 / 2}" y="${y3 + 26}" text-anchor="middle" fill="#f8fafc" font-size="14.5" font-weight="bold">3. ETNO Clustering Histogram (a ≥ 150, q ≥ 38, nOpp ≥ 2, i ≤ 40) &amp; Nox Sky Hotspot</text>`;
   const hx0 = x2 + 52, hy0 = y3 + 44, hw = w2 - 76, hh = 152;
   const bins = new Array(12).fill(0);
   for (const o of etnoDet) bins[Math.min(11, Math.floor(o.varpi / 30))]++;
@@ -260,15 +268,17 @@ async function main() {
     if (bins[b] > 0) svg += `<text x="${(bx + bw / 2).toFixed(1)}" y="${(by - 4).toFixed(1)}" text-anchor="middle" fill="#e2e8f0" font-size="10">${bins[b]}</text>`;
     svg += `<text x="${(bx + bw / 2).toFixed(1)}" y="${hy0 + hh + 14}" text-anchor="middle" fill="#94a3b8" font-size="9.5">${b * 30}°</text>`;
   }
-  // Mark XMM-KBO-5 varpi on histogram
-  const k5x = hx0 + (kbo5.orbit3Opp.varpi_deg / 360) * hw;
-  svg += `<line x1="${k5x.toFixed(1)}" y1="${hy0}" x2="${k5x.toFixed(1)}" y2="${hy0 + hh}" stroke="#38ef7d" stroke-width="2" stroke-dasharray="4,2"/>`;
-  svg += `<text x="${(k5x + 5).toFixed(1)}" y="${hy0 + 14}" fill="#38ef7d" font-size="10.5" font-weight="bold">XMM-KBO-5 (15.4°)</text>`;
+  // Mark XMM-KBO-5 varpi on histogram (if present in the orbit file)
+  if (kbo5) {
+    const k5x = hx0 + (kbo5.orbit3Opp.varpi_deg / 360) * hw;
+    svg += `<line x1="${k5x.toFixed(1)}" y1="${hy0}" x2="${k5x.toFixed(1)}" y2="${hy0 + hh}" stroke="#38ef7d" stroke-width="2" stroke-dasharray="4,2"/>`;
+    svg += `<text x="${(k5x + 5).toFixed(1)}" y="${hy0 + 14}" fill="#38ef7d" font-size="10.5" font-weight="bold">XMM-KBO-5 (${kbo5.orbit3Opp.varpi_deg.toFixed(1)}°)</text>`;
+  }
 
   // Summary box at bottom of Panel 3
   svg += `<rect x="${x2 + 20}" y="${y3 + 220}" width="${w2 - 40}" height="78" rx="8" fill="#131c31" stroke="#38bdf8" stroke-opacity="0.45"/>`;
   svg += `<text x="${x2 + 34}" y="${y3 + 242}" fill="#38bdf8" font-size="12.5" font-weight="bold">LIVE GRAVITATIONAL FINGERPRINT SUMMARY (MPC Distant.txt):</text>`;
-  svg += `<text x="${x2 + 34}" y="${y3 + 262}" fill="#e2e8f0" font-size="11.5">• ETNO Cluster (a≥150, q≥38, N=${rDet.n}): ⟨ϖ⟩ = ${rDet.meanDeg.toFixed(1)}° (R=${rDet.R.toFixed(2)}, p=${rDet.pVal.toExponential(1)}) | a≥250 (N=${r250.n}): ⟨ϖ⟩=${r250.meanDeg.toFixed(1)}°</text>`;
+  svg += `<text x="${x2 + 34}" y="${y3 + 262}" fill="#e2e8f0" font-size="11.5">• ETNO Cluster (cleaned, N=${rDet.n}): ⟨ϖ⟩ = ${rDet.meanDeg.toFixed(1)}° (R=${rDet.R.toFixed(2)}, p=${rDet.pVal.toExponential(1)}) | a≥250 (N=${r250.n}): ⟨ϖ⟩=${r250.meanDeg.toFixed(1)}°</text>`;
   svg += `<text x="${x2 + 34}" y="${y3 + 281}" fill="#fbbf24" font-size="11.5">• Raw Mean Vector (λ≈${noxAphLon.toFixed(0)}°±35°): RA ≈ ${noxAphEq.ra.toFixed(0)}° (${raLo}°–${raHi}°), Dec ≈ ${noxAphEq.dec.toFixed(0)}° (${noxConst})</text>`;
 
   svg += `</svg>`;
@@ -276,4 +286,4 @@ async function main() {
   fs.writeFileSync(outSvg, svg);
   console.log(`\nSaved gravitational fingerprint map to ${outSvg}!`);
 }
-main();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

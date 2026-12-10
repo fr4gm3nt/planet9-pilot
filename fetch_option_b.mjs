@@ -1,7 +1,9 @@
 // Option B Data Fetcher:
 // 1. Queries NASA JPL Horizons for 90377 Sedna ephemerides (2010-2015)
 // 2. Finds real Pan-STARRS1 single-epoch 'warp' exposures that actually observed Sedna
-// 3. Downloads real 120x120 px (30"x30") FITS cutouts (warp + static stack) for Sedna
+// 3. Downloads real FITS cutouts (warp + static stack) for Sedna, ALL at ONE fixed sky center (Horizons position at the
+//    middle epoch + seeded random offset), so Sedna's track moves across the frame instead of being pinned to its center.
+//    Only epochs whose Sedna position falls inside that single cutout are kept.  --size=<px> (default 1200 = 5'), --seed=<int>
 // 4. Downloads real PS1 optical warps + NASA SkyView Planck 217 GHz mm-wave cutout at P9 Anticenter field (RA=90.0, Dec=+23.44)
 
 import fs from "node:fs";
@@ -10,6 +12,7 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const OUT_DIR = path.join(__dirname, "data_opt_b");
+const ARGV = Object.fromEntries(process.argv.slice(2).map((a) => a.match(/^--([^=]+)=(.*)$/)).filter(Boolean).map((m) => [m[1], m[2]]));
 fs.mkdirSync(OUT_DIR, { recursive: true });
 
 // Convert MJD to JD
@@ -121,21 +124,36 @@ async function main() {
   console.log(`3) Querying exact Sedna positions at the ${selected.length} Pan-STARRS1 warp MJDs...`);
   const exactEph = await queryHorizonsSedna(selected.map((w) => mjdToJd(w.mjd)));
 
-  // Fixed off-center offset (arcsec) so Sedna is NOT artificially at center pixel (60,60),
-  // proving our shift-and-stack genuinely detects it at the true offset (+3.5", -2.5")!
-  const SECRET_DX_ARCSEC = 3.5; // Sedna will be at (center - 3.5", center + 2.5") or similar
-  const SECRET_DY_ARCSEC = -2.5;
-  const SIZE_PX = 120; // 30" x 30" at 0.25"/px
+  // ONE fixed sky center for every epoch: Horizons position at the middle epoch of the densest window that fits in the
+  // cutout, plus a seeded random offset. The scanner never sees these positions.
+  const SIZE_PX = Number(ARGV.size || 1200); // 0.25"/px
+  const SEED = Number(ARGV.seed || 90377);
+  let rs = SEED >>> 0;
+  const rnd = () => { rs = (Math.imul(rs, 1664525) + 1013904223) >>> 0; return rs / 4294967296; }; // LCG, seeded
+  const halfArcsec = (SIZE_PX * 0.25) / 2;
+  const maxOffArcsec = 0.25 * halfArcsec;
+  const usableArcsec = halfArcsec - maxOffArcsec - 10; // keep track >=10" from the edge for any offset
+  const offE = (rnd() * 2 - 1) * maxOffArcsec, offN = (rnd() * 2 - 1) * maxOffArcsec;
+  const sepAxes = (p, q) => ({
+    e: (p.ra - q.ra) * Math.cos((q.dec * Math.PI) / 180) * 3600,
+    n: (p.dec - q.dec) * 3600,
+  });
+  const fits = (p, c) => { const d = sepAxes(p, c); return Math.abs(d.e) <= usableArcsec && Math.abs(d.n) <= usableArcsec; };
+  let midIdx = 0, bestCount = -1;
+  exactEph.forEach((c, i) => {
+    const n = exactEph.filter((p) => fits(p, c)).length;
+    if (n > bestCount || (n === bestCount && Math.abs(i - exactEph.length / 2) < Math.abs(midIdx - exactEph.length / 2))) { bestCount = n; midIdx = i; }
+  });
+  const mid = exactEph[midIdx];
+  const cutDec = mid.dec + offN / 3600;
+  const cutRa = mid.ra + offE / (3600 * Math.cos((mid.dec * Math.PI) / 180));
+  const keep = selected.map((w, i) => ({ w, e: exactEph[i] })).filter(({ e }) => fits(e, mid));
+  if (keep.length < 3) throw new Error(`Only ${keep.length} Sedna epochs fit in one ${SIZE_PX}px cutout; increase --size`);
+  console.log(`   Fixed cutout center for ALL epochs: RA=${cutRa.toFixed(6)}, Dec=${cutDec.toFixed(6)} (${SIZE_PX}px, seed=${SEED}); keeping ${keep.length}/${selected.length} epochs inside it.`);
 
   const sednaRecords = [];
-  for (let i = 0; i < selected.length; i++) {
-    const w = selected[i];
-    const e = exactEph[i];
-    const cosDec = Math.cos((e.dec * Math.PI) / 180);
-    // Cutout center offset from Sedna by (-SECRET_DX, -SECRET_DY) so Sedna sits at (+SECRET_DX, +SECRET_DY) relative to cutout center
-    const cutRa = e.ra - SECRET_DX_ARCSEC / (3600 * cosDec);
-    const cutDec = e.dec - SECRET_DY_ARCSEC / 3600;
-
+  for (let i = 0; i < keep.length; i++) {
+    const { w, e } = keep[i];
     // Also get the static stack filename for this filter & position (to subtract background stars cleanly!)
     const stacks = await queryPS1Filenames(cutRa, cutDec, w.filter, "stack");
     const stackFile = stacks.length > 0 ? stacks[0].filename : null;
@@ -163,13 +181,15 @@ async function main() {
       distAU: e.distAU,
       cutRa,
       cutDec,
-      expectedOffsetArcsec: { dx: SECRET_DX_ARCSEC, dy: SECRET_DY_ARCSEC },
+      cutoutSeed: SEED,
+      // For post-hoc validation only (the scanner does not read it): Sedna offset from the fixed cutout center.
+      sednaOffsetArcsec: { east: Number(sepAxes(e, { ra: cutRa, dec: cutDec }).e.toFixed(2)), north: Number(sepAxes(e, { ra: cutRa, dec: cutDec }).n.toFixed(2)) },
       warpFile: path.basename(warpPath),
       stackFile: stackPath ? path.basename(stackPath) : null,
       wBytes,
       sBytes,
     });
-    console.log(`   [${i + 1}/${selected.length}] ${e.dateStr} (${w.filter}-band, V=${e.vmag}, d=${e.distAU.toFixed(1)} AU) -> warp=${wBytes}B, stack=${sBytes}B`);
+    console.log(`   [${i + 1}/${keep.length}] ${e.dateStr} (${w.filter}-band, V=${e.vmag}, d=${e.distAU.toFixed(1)} AU) -> warp=${wBytes}B, stack=${sBytes}B`);
   }
 
   // 4) Fetch real Planet Nine Anticenter field (RA=90.0, Dec=+23.44):
